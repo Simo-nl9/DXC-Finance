@@ -1,0 +1,247 @@
+// In development, requests are proxied through Vite
+// In production, use the VITE_API_URL environment variable
+const API_URL = import.meta.env.VITE_API_URL || ''
+
+class ApiClient {
+  constructor() {
+    this.baseUrl = API_URL
+  }
+
+  getToken() {
+    const user = JSON.parse(localStorage.getItem('user'))
+    return user?.token
+  }
+
+  async request(endpoint, options = {}) {
+    const url = `${this.baseUrl}${endpoint}`
+    const token = this.getToken()
+    
+    const headers = {
+      ...options.headers,
+    }
+
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`
+    }
+
+    if (!(options.body instanceof FormData)) {
+      headers['Content-Type'] = 'application/json'
+    }
+
+    const response = await fetch(url, {
+      ...options,
+      headers,
+    })
+
+    const data = await response.json().catch(() => null)
+
+    if (!response.ok) {
+      const error = new Error(data?.error || 'Request failed')
+      error.status = response.status
+      error.data = data
+      throw error
+    }
+
+    return data
+  }
+
+  // Auth endpoints
+  async login(email, password) {
+    return this.request('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    })
+  }
+
+  // Register organization with admin (public signup)
+  async registerOrganization(data) {
+    return this.request('/api/auth/register-organization', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    })
+  }
+
+  // Register user within organization (admin only)
+  async register(email, password, name, role, organizationId = null) {
+    const body = { email, password, name, role }
+    if (organizationId) body.organizationId = organizationId
+    return this.request('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  }
+
+  async logout() {
+    return this.request('/api/auth/logout', {
+      method: 'POST',
+    })
+  }
+
+  async getMe() {
+    return this.request('/api/auth/me')
+  }
+
+  async listUsers(organizationId = null) {
+    const params = organizationId ? `?organizationId=${organizationId}` : ''
+    return this.request(`/api/auth/users${params}`)
+  }
+
+  async getUsers(organizationId = null) {
+    return this.listUsers(organizationId)
+  }
+
+  async updateUserRole(userId, role) {
+    return this.request(`/api/auth/users/${userId}/role`, {
+      method: 'PATCH',
+      body: JSON.stringify({ role }),
+    })
+  }
+
+  async deleteUser(userId) {
+    return this.request(`/api/auth/users/${userId}`, {
+      method: 'DELETE',
+    })
+  }
+
+  async getUserActivity(userId, params = {}) {
+    const query = new URLSearchParams(params).toString()
+    return this.request(`/api/auth/users/${userId}/activity${query ? `?${query}` : ''}`)
+  }
+
+  // Organization endpoints
+  async listOrganizations() {
+    return this.request('/api/auth/organizations')
+  }
+
+  async getOrganization(id) {
+    return this.request(`/api/auth/organizations/${id}`)
+  }
+
+  async updateOrganization(id, data) {
+    return this.request(`/api/auth/organizations/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    })
+  }
+
+  async uploadOrganizationIcon(id, file) {
+    const formData = new FormData()
+    formData.append('icon', file)
+    return this.request(`/api/auth/organizations/${id}/icon`, {
+      method: 'POST',
+      body: formData,
+    })
+  }
+
+  // Invoice endpoints
+  async uploadInvoice(file) {
+    const formData = new FormData()
+    formData.append('file', file)
+    
+    return this.request('/api/invoices/upload', {
+      method: 'POST',
+      body: formData,
+    })
+  }
+
+  async getInvoices(params = {}) {
+    const query = new URLSearchParams(params).toString()
+    return this.request(`/api/invoices${query ? `?${query}` : ''}`)
+  }
+
+  async getInvoice(id) {
+    return this.request(`/api/invoices/${id}`)
+  }
+
+  async updateInvoice(id, data) {
+    return this.request(`/api/invoices/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    })
+  }
+
+  async approveInvoice(id) {
+    return this.request(`/api/invoices/${id}/approve`, {
+      method: 'POST',
+    })
+  }
+
+  async rejectInvoice(id, note) {
+    return this.request(`/api/invoices/${id}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ note }),
+    })
+  }
+
+  async postInvoice(id) {
+    return this.request(`/api/invoices/${id}/post`, {
+      method: 'POST',
+    })
+  }
+
+  async lockInvoice(id) {
+    return this.request(`/api/invoices/${id}/lock`, {
+      method: 'POST',
+    })
+  }
+
+  async acknowledgeAnomaly(invoiceId, anomalyId, note) {
+    return this.request(`/api/invoices/${invoiceId}/ack-anomaly/${anomalyId}`, {
+      method: 'POST',
+      body: JSON.stringify({ note }),
+    })
+  }
+
+  async deleteInvoice(id) {
+    return this.request(`/api/invoices/${id}`, {
+      method: 'DELETE',
+    })
+  }
+
+  async retryExtraction(id) {
+    return this.request(`/api/invoices/${id}/retry-extraction`, {
+      method: 'POST',
+    })
+  }
+
+  async getExchangeRates() {
+    return this.request('/api/invoices/exchange-rates')
+  }
+
+  async getInvoiceAuditTrail(id) {
+    return this.request(`/api/invoices/${id}/audit`)
+  }
+
+  // Vendor endpoints
+  async getVendors(params = {}) {
+    const query = new URLSearchParams(params).toString()
+    return this.request(`/api/vendors${query ? `?${query}` : ''}`)
+  }
+
+  async getVendor(id) {
+    return this.request(`/api/vendors/${id}`)
+  }
+
+  async createVendor(data) {
+    return this.request('/api/vendors', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    })
+  }
+
+  async updateVendor(id, data) {
+    return this.request(`/api/vendors/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    })
+  }
+
+  // Audit endpoints
+  async getAuditLogs(params = {}) {
+    const query = new URLSearchParams(params).toString()
+    return this.request(`/api/audit${query ? `?${query}` : ''}`)
+  }
+}
+
+export const api = new ApiClient()
+export default api

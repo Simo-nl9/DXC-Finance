@@ -1,0 +1,953 @@
+const Invoice = require('../models/invoiceModel')
+const AuditLog = require('../models/auditLogModel')
+const invoiceService = require('../services/invoiceService')
+const currencyService = require('../services/currencyService')
+const mongoose = require('mongoose')
+const path = require('path')
+const fs = require('fs')
+
+const UPLOAD_DIR = process.env.UPLOAD_DIR || 'uploads'
+
+// Helper to compute field changes
+const computeChanges = (oldObj, newObj, fields) => {
+  const changes = []
+  for (const field of fields) {
+    const oldVal = oldObj[field]
+    const newVal = newObj[field]
+    if (JSON.stringify(oldVal) !== JSON.stringify(newVal)) {
+      changes.push({ field, old: oldVal, new: newVal })
+    }
+  }
+  return changes
+}
+
+// Helper to check if user can access invoice
+const canAccessInvoice = (user, invoice) => {
+  // Superadmin can read all invoices
+  if (user.role === 'superadmin') return true
+
+  // Get organization IDs (handle both populated and non-populated cases)
+  const userOrgId = user.organization?._id?.toString() || user.organization?.toString()
+  const invoiceOrgId = invoice.organization?._id?.toString() || invoice.organization?.toString()
+  
+  // Others can only access their organization's invoices
+  return userOrgId && invoiceOrgId && userOrgId === invoiceOrgId
+}
+
+// Upload and process invoice
+const uploadInvoice = async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: 'No file uploaded' })
+    }
+
+    // Viewers cannot upload
+    if (req.user.role === 'viewer') {
+      return res.status(403).json({ error: 'Viewers cannot upload invoices' })
+    }
+
+    // Get organization from user (superadmin must specify)
+    let organizationId = req.user.organization
+    if (req.user.role === 'superadmin') {
+      organizationId = req.body.organizationId || req.query.organizationId
+      if (!organizationId) {
+        return res.status(400).json({ error: 'Organization ID required for superadmin uploads' })
+      }
+    }
+
+    // Create invoice record with uploaded status
+    // Make stored filePath web-friendly (relative to project root, forward slashes)
+    const relPath = path.relative(process.cwd(), req.file.path).split(path.sep).join('/')
+
+    const invoice = new Invoice({
+      supplierName: 'Pending Extraction',
+      amountTotal: 0,
+      dateIssued: new Date(),
+      status: 'uploaded',
+      filePath: relPath,
+      originalFilename: req.file.originalname,
+      createdBy: req.user._id,
+      organization: organizationId
+    })
+
+    await invoice.save()
+
+    // Audit log for creation
+    await AuditLog.log({
+      entityType: 'invoice',
+      entityId: invoice._id,
+      action: 'create',
+      actor: req.user._id,
+      note: `File uploaded: ${req.file.originalname}`,
+      ipAddress: req.ip,
+      userAgent: req.get('User-Agent')
+    })
+
+    // Call AI service for extraction
+    const extraction = await invoiceService.extractInvoiceData(req.file.path)
+
+    // Check if extraction failed
+    const extractionFailed = extraction.error || extraction.method === 'error' || 
+      (!extraction.data?.supplierName && !extraction.data?.invoiceNumber && !extraction.data?.amountTotal)
+
+    if (extractionFailed) {
+      // Mark as extraction_failed instead of extracted
+      invoice.status = 'extraction_failed'
+      invoice.extractionError = extraction.error || 'No data could be extracted from the invoice'
+      invoice.extraction = {
+        data: extraction.data || {},
+        confidence: extraction.confidence || 0,
+        method: extraction.method || 'error',
+        raw: extraction.raw
+      }
+
+      await invoice.save()
+
+      // Audit log for failed extraction
+      await AuditLog.log({
+        entityType: 'invoice',
+        entityId: invoice._id,
+        action: 'status-change',
+        actor: req.user._id,
+        changes: [{ field: 'status', old: 'uploaded', new: 'extraction_failed' }],
+        note: `Extraction failed: ${invoice.extractionError}`,
+        ipAddress: req.ip,
+        userAgent: req.get('User-Agent')
+      })
+
+      return res.status(201).json(invoice)
+    }
+
+    // Merge extracted data
+    const extractedData = extraction.data || {}
+    
+    invoice.supplierName = extractedData.supplierName || 'Unknown Supplier'
+    invoice.amountTotal = extractedData.amountTotal || 0
+    invoice.dateIssued = extractedData.dateIssued ? new Date(extractedData.dateIssued) : new Date()
+    invoice.invoiceNumber = extractedData.invoiceNumber
+    invoice.dueDate = extractedData.dueDate ? new Date(extractedData.dueDate) : undefined
+    invoice.currency = extractedData.currency || 'MAD'
+    invoice.contactInfo = extractedData.contactInfo
+
+    // Convert amount to USD
+    const { amountUSD, exchangeRate, rateSource } = await currencyService.convertToUSD(
+      invoice.amountTotal, invoice.currency
+    )
+    invoice.amountTotalUSD = amountUSD
+    invoice.exchangeRate = exchangeRate
+    invoice.exchangeRateSource = rateSource
+
+    // Store extraction metadata
+    invoice.extraction = {
+      data: extractedData,
+      confidence: extraction.confidence || 0,
+      method: extraction.method || 'manual',
+      raw: extraction.raw
+    }
+
+    // Run anomaly checks
+    const anomalies = await invoiceService.runAnomalyChecks({
+      supplierName: invoice.supplierName,
+      invoiceNumber: invoice.invoiceNumber,
+      dateIssued: invoice.dateIssued,
+      amountTotal: invoice.amountTotal,
+      confidence: extraction.confidence
+    }, null, organizationId)
+    
+    invoice.anomalies = anomalies
+    invoice.status = 'extracted'
+
+    await invoice.save()
+
+    // Audit log for extraction
+    await AuditLog.log({
+      entityType: 'invoice',
+      entityId: invoice._id,
+      action: 'status-change',
+      actor: req.user._id,
+      changes: [{ field: 'status', old: 'uploaded', new: 'extracted' }],
+      note: `Extraction completed with ${(extraction.confidence * 100).toFixed(0)}% confidence`,
+      snapshot: { extraction: invoice.extraction, anomalies: invoice.anomalies },
+      ipAddress: req.ip,
+      userAgent: req.get('User-Agent')
+    })
+
+    res.status(201).json(invoice)
+  } catch (error) {
+    console.error('Upload error:', error)
+    res.status(500).json({ error: error.message })
+  }
+}
+
+// Get all invoices with filtering
+const getInvoices = async (req, res) => {
+  try {
+    const { 
+      status, 
+      supplier, 
+      dateFrom, 
+      dateTo, 
+      limit = 50, 
+      skip = 0,
+      sort = '-createdAt',
+      organizationId
+    } = req.query
+
+    const filter = {}
+
+    // Organization filtering
+    if (req.user.role === 'superadmin') {
+      // Superadmin can filter by organization or see all
+      if (organizationId) {
+        filter.organization = organizationId
+      }
+    } else {
+      // Others can only see their organization's invoices
+      filter.organization = req.user.organization
+    }
+    
+    if (status) {
+      filter.status = status
+    }
+    
+    if (supplier) {
+      filter.supplierName = { $regex: supplier, $options: 'i' }
+    }
+    
+    if (dateFrom || dateTo) {
+      filter.dateIssued = {}
+      if (dateFrom) filter.dateIssued.$gte = new Date(dateFrom)
+      if (dateTo) filter.dateIssued.$lte = new Date(dateTo)
+    }
+
+    const sortObj = {}
+    const sortField = sort.startsWith('-') ? sort.slice(1) : sort
+    sortObj[sortField] = sort.startsWith('-') ? -1 : 1
+
+    // Limit and skip parsing
+    const skipInt = Math.max(parseInt(skip) || 0, 0)
+    const limitInt = Math.min(Math.max(parseInt(limit) || 50, 1), 200)
+
+    // Project only the fields needed for the list view to avoid transferring
+    // large blobs (e.g. extraction.raw) and reduce query/serialization time.
+    const projection = {
+      supplierName: 1,
+      amountTotal: 1,
+      amountTotalUSD: 1,
+      currency: 1,
+      dateIssued: 1,
+      status: 1,
+      invoiceNumber: 1,
+      anomalies: 1,
+      organization: 1,
+      'extraction.confidence': 1,
+      createdAt: 1
+    }
+
+    // Run the find and count in parallel for better latency on larger collections.
+    const findPromise = Invoice.find(filter, projection)
+      .sort(sortObj)
+      .skip(skipInt)
+      .limit(limitInt)
+      .lean()
+
+    const countPromise = Invoice.countDocuments(filter)
+
+    const [invoices, total] = await Promise.all([findPromise.exec(), countPromise])
+
+    res.status(200).json({
+      invoices,
+      total,
+      limit: limitInt,
+      skip: skipInt
+    })
+  } catch (error) {
+    res.status(500).json({ error: error.message })
+  }
+}
+
+// Get single invoice
+const getInvoice = async (req, res) => {
+  try {
+    const { id } = req.params
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ error: 'Invalid invoice ID' })
+    }
+
+    const invoice = await Invoice.findById(id)
+      .populate('createdBy', 'name email')
+      .populate('approvals.approvedBy', 'name email')
+      .populate('approvals.reviewerOverride.by', 'name email')
+      .populate('anomalies.acknowledgedBy', 'name email')
+      .populate('rejectedBy', 'name email')
+      .populate('organization', 'name iconPath')
+
+    if (!invoice) {
+      return res.status(404).json({ error: 'Invoice not found' })
+    }
+
+    // Check organization access
+    if (!canAccessInvoice(req.user, invoice)) {
+      return res.status(403).json({ error: 'Access denied to this invoice' })
+    }
+
+    res.status(200).json(invoice)
+  } catch (error) {
+    res.status(500).json({ error: error.message })
+  }
+}
+
+// Update invoice
+const updateInvoice = async (req, res) => {
+  try {
+    const { id } = req.params
+
+    // Viewers cannot update
+    if (req.user.role === 'viewer') {
+      return res.status(403).json({ error: 'Viewers cannot modify invoices' })
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ error: 'Invalid invoice ID' })
+    }
+
+    const invoice = await Invoice.findById(id)
+    if (!invoice) {
+      return res.status(404).json({ error: 'Invoice not found' })
+    }
+
+    // Check organization access
+    if (!canAccessInvoice(req.user, invoice)) {
+      return res.status(403).json({ error: 'Access denied to this invoice' })
+    }
+
+    // Check if editable
+    if (!invoice.canEdit()) {
+      return res.status(400).json({ 
+        error: 'Invoice cannot be edited after posting',
+        status: invoice.status
+      })
+    }
+
+    const editableFields = [
+      'supplierName', 'amountTotal', 'dateIssued', 'invoiceNumber',
+      'dueDate', 'currency', 'contactInfo', 'notes'
+    ]
+
+    // Store old values for audit
+    const oldValues = {}
+    editableFields.forEach(field => {
+      oldValues[field] = invoice[field]
+    })
+    const wasApproved = invoice.status === 'approved'
+    const wasExtractionFailed = invoice.status === 'extraction_failed'
+
+    // Apply updates
+    editableFields.forEach(field => {
+      if (req.body[field] !== undefined) {
+        if (field === 'dateIssued' || field === 'dueDate') {
+          invoice[field] = req.body[field] ? new Date(req.body[field]) : undefined
+        } else {
+          invoice[field] = req.body[field]
+        }
+      }
+    })
+
+    // If was approved, reset to extracted
+    if (wasApproved) {
+      invoice.status = 'extracted'
+      invoice.approvals = {}
+    }
+
+    // If extraction had failed, promote to extracted on manual edit
+    if (wasExtractionFailed) {
+      invoice.status = 'extracted'
+      invoice.extractionError = undefined
+    }
+
+    // Re-convert to USD if amount or currency changed
+    if (req.body.amountTotal !== undefined || req.body.currency !== undefined) {
+      const { amountUSD, exchangeRate, rateSource } = await currencyService.convertToUSD(
+        invoice.amountTotal, invoice.currency
+      )
+      invoice.amountTotalUSD = amountUSD
+      invoice.exchangeRate = exchangeRate
+      invoice.exchangeRateSource = rateSource
+    }
+
+    // Re-run anomaly checks
+    const anomalies = await invoiceService.runAnomalyChecks({
+      supplierName: invoice.supplierName,
+      invoiceNumber: invoice.invoiceNumber,
+      dateIssued: invoice.dateIssued,
+      amountTotal: invoice.amountTotal,
+      confidence: invoice.extraction?.confidence
+    }, invoice._id, invoice.organization)
+    
+    invoice.anomalies = anomalies
+
+    await invoice.save()
+
+    // Compute changes for audit
+    const changes = computeChanges(oldValues, invoice, editableFields)
+    if (wasApproved) {
+      changes.push({ field: 'status', old: 'approved', new: 'extracted' })
+    }
+    if (wasExtractionFailed) {
+      changes.push({ field: 'status', old: 'extraction_failed', new: 'extracted' })
+    }
+
+    if (changes.length > 0) {
+      await AuditLog.log({
+        entityType: 'invoice',
+        entityId: invoice._id,
+        action: 'update',
+        actor: req.user._id,
+        changes,
+        note: wasApproved ? 'Invoice edited - approval reset' : wasExtractionFailed ? 'Invoice manually edited after extraction failure' : undefined,
+        snapshot: { anomalies: invoice.anomalies },
+        ipAddress: req.ip,
+        userAgent: req.get('User-Agent')
+      })
+    }
+
+    // Feedback loop: if user corrected key header fields, teach the AI service this format.
+    // This is best-effort and must never block or fail the request.
+    try {
+      const learnFields = ['supplierName', 'amountTotal', 'dateIssued', 'invoiceNumber', 'dueDate', 'currency', 'contactInfo']
+      const shouldLearn = changes.some(c => learnFields.includes(c.field)) || wasExtractionFailed
+
+      if (shouldLearn && invoice.filePath) {
+        void invoiceService.learnExample({
+          filePath: invoice.filePath,
+          data: {
+            supplierName: invoice.supplierName,
+            invoiceNumber: invoice.invoiceNumber,
+            dateIssued: invoice.dateIssued,
+            dueDate: invoice.dueDate,
+            currency: invoice.currency,
+            amountTotal: invoice.amountTotal,
+            contactInfo: invoice.contactInfo
+          },
+          meta: {
+            source: 'invoice-update',
+            invoiceId: invoice._id?.toString?.() || String(invoice._id),
+            actorId: req.user?._id?.toString?.() || String(req.user?._id),
+            changedFields: changes.map(c => c.field),
+            timestamp: new Date().toISOString()
+          }
+        }).catch(err => {
+          console.warn('AI learn-example failed:', err?.message || err)
+        })
+      }
+    } catch (e) {
+      // swallow
+    }
+
+    res.status(200).json(invoice)
+  } catch (error) {
+    res.status(500).json({ error: error.message })
+  }
+}
+
+// Approve invoice
+const approveInvoice = async (req, res) => {
+  try {
+    const { id } = req.params
+
+    // Viewers cannot approve
+    if (req.user.role === 'viewer') {
+      return res.status(403).json({ error: 'Viewers cannot approve invoices' })
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ error: 'Invalid invoice ID' })
+    }
+
+    const invoice = await Invoice.findById(id)
+    if (!invoice) {
+      return res.status(404).json({ error: 'Invoice not found' })
+    }
+
+    // Check organization access
+    if (!canAccessInvoice(req.user, invoice)) {
+      return res.status(403).json({ error: 'Access denied to this invoice' })
+    }
+
+    // Check approval eligibility
+    const canApprove = invoiceService.canApproveWithRole(invoice, req.user.role)
+    if (!canApprove.allowed) {
+      return res.status(400).json({ 
+        error: canApprove.reason,
+        blockingAnomalies: canApprove.blockingAnomalies,
+        unackedAnomalies: canApprove.unackedAnomalies
+      })
+    }
+
+    const oldStatus = invoice.status
+    invoice.status = 'approved'
+    invoice.approvals = {
+      approvedBy: req.user._id,
+      approvedAt: new Date()
+    }
+
+    await invoice.save()
+
+    // Audit log
+    await AuditLog.log({
+      entityType: 'invoice',
+      entityId: invoice._id,
+      action: 'approve',
+      actor: req.user._id,
+      organization: invoice.organization,
+      changes: [{ field: 'status', old: oldStatus, new: 'approved' }],
+      snapshot: { anomalies: invoice.anomalies },
+      ipAddress: req.ip,
+      userAgent: req.get('User-Agent')
+    })
+
+    res.status(200).json(invoice)
+  } catch (error) {
+    res.status(500).json({ error: error.message })
+  }
+}
+
+// Reject invoice
+const rejectInvoice = async (req, res) => {
+  try {
+    const { id } = req.params
+    const { note } = req.body
+
+    // Viewers cannot reject
+    if (req.user.role === 'viewer') {
+      return res.status(403).json({ error: 'Viewers cannot reject invoices' })
+    }
+
+    if (!note) {
+      return res.status(400).json({ error: 'Rejection note is required' })
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ error: 'Invalid invoice ID' })
+    }
+
+    const invoice = await Invoice.findById(id)
+    if (!invoice) {
+      return res.status(404).json({ error: 'Invoice not found' })
+    }
+
+    // Check organization access
+    if (!canAccessInvoice(req.user, invoice)) {
+      return res.status(403).json({ error: 'Access denied to this invoice' })
+    }
+
+    if (['posted', 'locked'].includes(invoice.status)) {
+      return res.status(400).json({ error: 'Cannot reject posted or locked invoice' })
+    }
+
+    const oldStatus = invoice.status
+    invoice.status = 'rejected'
+    invoice.rejectedBy = req.user._id
+    invoice.rejectedAt = new Date()
+    invoice.rejectionNote = note
+    invoice.approvals = {}
+
+    await invoice.save()
+
+    // Audit log
+    await AuditLog.log({
+      entityType: 'invoice',
+      entityId: invoice._id,
+      action: 'reject',
+      actor: req.user._id,
+      organization: invoice.organization,
+      changes: [{ field: 'status', old: oldStatus, new: 'rejected' }],
+      note,
+      ipAddress: req.ip,
+      userAgent: req.get('User-Agent')
+    })
+
+    res.status(200).json(invoice)
+  } catch (error) {
+    res.status(500).json({ error: error.message })
+  }
+}
+
+// Post invoice (status-only, no ledger)
+const postInvoice = async (req, res) => {
+  try {
+    const { id } = req.params
+
+    // Viewers cannot post
+    if (req.user.role === 'viewer') {
+      return res.status(403).json({ error: 'Viewers cannot post invoices' })
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ error: 'Invalid invoice ID' })
+    }
+
+    const invoice = await Invoice.findById(id)
+    if (!invoice) {
+      return res.status(404).json({ error: 'Invoice not found' })
+    }
+
+    // Check organization access
+    if (!canAccessInvoice(req.user, invoice)) {
+      return res.status(403).json({ error: 'Access denied to this invoice' })
+    }
+
+    if (!invoice.canPost()) {
+      return res.status(400).json({ 
+        error: 'Invoice must be approved with all required fields to post',
+        status: invoice.status,
+        requiredFields: {
+          supplierName: !!invoice.supplierName,
+          amountTotal: invoice.amountTotal != null,
+          dateIssued: !!invoice.dateIssued
+        }
+      })
+    }
+
+    const oldStatus = invoice.status
+    invoice.status = 'posted'
+    invoice.postedAt = new Date()
+
+    await invoice.save()
+
+    // Audit log
+    await AuditLog.log({
+      entityType: 'invoice',
+      entityId: invoice._id,
+      action: 'post',
+      actor: req.user._id,
+      organization: invoice.organization,
+      changes: [{ field: 'status', old: oldStatus, new: 'posted' }],
+      ipAddress: req.ip,
+      userAgent: req.get('User-Agent')
+    })
+
+    res.status(200).json(invoice)
+  } catch (error) {
+    res.status(500).json({ error: error.message })
+  }
+}
+
+// Lock invoice (admin only)
+const lockInvoice = async (req, res) => {
+  try {
+    const { id } = req.params
+
+    // Only admin and superadmin can lock
+    if (!['admin', 'superadmin'].includes(req.user.role)) {
+      return res.status(403).json({ error: 'Only admins can lock invoices' })
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ error: 'Invalid invoice ID' })
+    }
+
+    const invoice = await Invoice.findById(id)
+    if (!invoice) {
+      return res.status(404).json({ error: 'Invoice not found' })
+    }
+
+    // Check organization access
+    if (!canAccessInvoice(req.user, invoice)) {
+      return res.status(403).json({ error: 'Access denied to this invoice' })
+    }
+
+    if (invoice.status !== 'posted') {
+      return res.status(400).json({ error: 'Only posted invoices can be locked' })
+    }
+
+    const oldStatus = invoice.status
+    invoice.status = 'locked'
+    invoice.lockedAt = new Date()
+
+    await invoice.save()
+
+    // Audit log
+    await AuditLog.log({
+      entityType: 'invoice',
+      entityId: invoice._id,
+      action: 'lock',
+      actor: req.user._id,
+      organization: invoice.organization,
+      changes: [{ field: 'status', old: oldStatus, new: 'locked' }],
+      ipAddress: req.ip,
+      userAgent: req.get('User-Agent')
+    })
+
+    res.status(200).json(invoice)
+  } catch (error) {
+    res.status(500).json({ error: error.message })
+  }
+}
+
+// Acknowledge anomaly (accountant or admin)
+const acknowledgeAnomaly = async (req, res) => {
+  try {
+    const { id, anomalyId } = req.params
+    const { note } = req.body
+
+    // Viewers cannot acknowledge
+    if (req.user.role === 'viewer') {
+      return res.status(403).json({ error: 'Viewers cannot acknowledge anomalies' })
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ error: 'Invalid invoice ID' })
+    }
+
+    const invoice = await Invoice.findById(id)
+    if (!invoice) {
+      return res.status(404).json({ error: 'Invoice not found' })
+    }
+
+    // Check organization access
+    if (!canAccessInvoice(req.user, invoice)) {
+      return res.status(403).json({ error: 'Access denied to this invoice' })
+    }
+
+    if (!invoice.canEdit()) {
+      return res.status(400).json({ error: 'Cannot modify posted or locked invoice' })
+    }
+
+    const anomaly = invoice.anomalies.id(anomalyId)
+    if (!anomaly) {
+      return res.status(404).json({ error: 'Anomaly not found' })
+    }
+
+    if (anomaly.acknowledgedBy) {
+      return res.status(400).json({ error: 'Anomaly already acknowledged' })
+    }
+
+    anomaly.acknowledgedBy = req.user._id
+    anomaly.acknowledgedAt = new Date()
+
+    // Set reviewer override if provided note
+    if (note) {
+      if (!invoice.approvals) invoice.approvals = {}
+      invoice.approvals.reviewerOverride = {
+        by: req.user._id,
+        at: new Date(),
+        note
+      }
+    }
+
+    await invoice.save()
+
+    // Audit log
+    await AuditLog.log({
+      entityType: 'invoice',
+      entityId: invoice._id,
+      action: 'ack-anomaly',
+      actor: req.user._id,
+      organization: invoice.organization,
+      note: `Acknowledged ${anomaly.type} anomaly: ${anomaly.message}${note ? ` - Note: ${note}` : ''}`,
+      snapshot: { anomalies: invoice.anomalies },
+      ipAddress: req.ip,
+      userAgent: req.get('User-Agent')
+    })
+
+    res.status(200).json(invoice)
+  } catch (error) {
+    res.status(500).json({ error: error.message })
+  }
+}
+
+// Get invoice audit trail
+const getInvoiceAuditTrail = async (req, res) => {
+  try {
+    const { id } = req.params
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ error: 'Invalid invoice ID' })
+    }
+
+    const logs = await AuditLog.getTrail('invoice', id)
+    res.status(200).json(logs)
+  } catch (error) {
+    res.status(500).json({ error: error.message })
+  }
+}
+
+// Delete invoice (admin only, only if not posted/locked)
+const deleteInvoice = async (req, res) => {
+  try {
+    const { id } = req.params
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ error: 'Invalid invoice ID' })
+    }
+
+    const invoice = await Invoice.findById(id)
+    if (!invoice) {
+      return res.status(404).json({ error: 'Invoice not found' })
+    }
+
+    if (['posted', 'locked'].includes(invoice.status)) {
+      return res.status(400).json({ error: 'Cannot delete posted or locked invoices' })
+    }
+
+    // Delete the file (resolve relative web path back to absolute storage path)
+    if (invoice.filePath) {
+      const absPath = path.isAbsolute(invoice.filePath) ? invoice.filePath : path.join(process.cwd(), invoice.filePath)
+      if (fs.existsSync(absPath)) {
+        fs.unlinkSync(absPath)
+      }
+    }
+
+    await Invoice.findByIdAndDelete(id)
+
+    // Audit log
+    await AuditLog.log({
+      entityType: 'invoice',
+      entityId: id,
+      action: 'update',
+      actor: req.user._id,
+      note: 'Invoice deleted',
+      ipAddress: req.ip,
+      userAgent: req.get('User-Agent')
+    })
+
+    res.status(200).json({ message: 'Invoice deleted successfully' })
+  } catch (error) {
+    res.status(500).json({ error: error.message })
+  }
+}
+
+// Retry extraction for failed invoices
+const retryExtraction = async (req, res) => {
+  try {
+    const { id } = req.params
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ error: 'Invalid invoice ID' })
+    }
+
+    const invoice = await Invoice.findById(id)
+    if (!invoice) {
+      return res.status(404).json({ error: 'Invoice not found' })
+    }
+
+    if (!['extraction_failed', 'uploaded'].includes(invoice.status)) {
+      return res.status(400).json({ error: 'Can only retry extraction for failed or uploaded invoices' })
+    }
+
+    // Resolve file path
+    const absPath = invoice.filePath && !path.isAbsolute(invoice.filePath)
+      ? path.join(process.cwd(), invoice.filePath)
+      : invoice.filePath
+
+    if (!absPath || !fs.existsSync(absPath)) {
+      return res.status(400).json({ error: 'Invoice file not found on disk' })
+    }
+
+    // Call AI service for extraction
+    const extraction = await invoiceService.extractInvoiceData(absPath)
+
+    const extractionFailed = extraction.error || extraction.method === 'error' ||
+      (!extraction.data?.supplierName && !extraction.data?.invoiceNumber && !extraction.data?.amountTotal)
+
+    if (extractionFailed) {
+      invoice.extractionError = extraction.error || 'No data could be extracted from the invoice'
+      invoice.extraction = {
+        data: extraction.data || {},
+        confidence: extraction.confidence || 0,
+        method: extraction.method || 'error',
+        raw: extraction.raw
+      }
+      await invoice.save()
+
+      return res.status(200).json(invoice)
+    }
+
+    // Extraction succeeded — update invoice
+    const extractedData = extraction.data || {}
+
+    invoice.supplierName = extractedData.supplierName || 'Unknown Supplier'
+    invoice.amountTotal = extractedData.amountTotal || 0
+    invoice.dateIssued = extractedData.dateIssued ? new Date(extractedData.dateIssued) : new Date()
+    invoice.invoiceNumber = extractedData.invoiceNumber
+    invoice.dueDate = extractedData.dueDate ? new Date(extractedData.dueDate) : undefined
+    invoice.currency = extractedData.currency || 'MAD'
+    invoice.contactInfo = extractedData.contactInfo
+
+    // Convert amount to USD
+    const { amountUSD, exchangeRate, rateSource } = await currencyService.convertToUSD(
+      invoice.amountTotal, invoice.currency
+    )
+    invoice.amountTotalUSD = amountUSD
+    invoice.exchangeRate = exchangeRate
+    invoice.exchangeRateSource = rateSource
+
+    invoice.extraction = {
+      data: extractedData,
+      confidence: extraction.confidence || 0,
+      method: extraction.method || 'manual',
+      raw: extraction.raw
+    }
+
+    // Run anomaly checks
+    const anomalies = await invoiceService.runAnomalyChecks({
+      supplierName: invoice.supplierName,
+      invoiceNumber: invoice.invoiceNumber,
+      dateIssued: invoice.dateIssued,
+      amountTotal: invoice.amountTotal,
+      confidence: extraction.confidence
+    }, invoice._id, invoice.organization)
+
+    invoice.anomalies = anomalies
+    invoice.status = 'extracted'
+    invoice.extractionError = undefined
+
+    await invoice.save()
+
+    // Audit log for retry success
+    await AuditLog.log({
+      entityType: 'invoice',
+      entityId: invoice._id,
+      action: 'status-change',
+      actor: req.user._id,
+      changes: [{ field: 'status', old: 'extraction_failed', new: 'extracted' }],
+      note: `Retry extraction succeeded with ${(extraction.confidence * 100).toFixed(0)}% confidence`,
+      snapshot: { extraction: invoice.extraction, anomalies: invoice.anomalies },
+      ipAddress: req.ip,
+      userAgent: req.get('User-Agent')
+    })
+
+    res.status(200).json(invoice)
+  } catch (error) {
+    console.error('Retry extraction error:', error)
+    res.status(500).json({ error: error.message })
+  }
+}
+
+// Get exchange rates
+const getExchangeRates = async (req, res) => {
+  try {
+    const { rates, source } = await currencyService.getRates()
+    res.status(200).json({ rates, source, baseCurrency: 'USD' })
+  } catch (error) {
+    res.status(500).json({ error: error.message })
+  }
+}
+
+module.exports = {
+  uploadInvoice,
+  getInvoices,
+  getInvoice,
+  updateInvoice,
+  approveInvoice,
+  rejectInvoice,
+  postInvoice,
+  lockInvoice,
+  acknowledgeAnomaly,
+  getInvoiceAuditTrail,
+  deleteInvoice,
+  retryExtraction,
+  getExchangeRates
+}
