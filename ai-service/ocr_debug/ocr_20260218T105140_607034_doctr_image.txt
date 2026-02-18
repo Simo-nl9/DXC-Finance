@@ -1,0 +1,59 @@
+# ocr_method: doctr_image
+# ocr_confidence: 0.929
+# ts_utc: 2026-02-18T10:51:40.607008Z
+
+Booking.com B.V.
+Oosterdokskade 163
+Booking.com
+1011 DL. Amsterdam
+Netherlands
+VAT number: NL805734958B01
+Registered in the Netherlands No.:
+Eventi Club by cité des sports adarissa
+31047344
+Hotel Eventi
+https.//www.booking.com
+Quartier El Adarissa
+30040 Fès
+Morocco
+Accommodation number:
+8618048
+Invoice number:
+1612853566
+Date:
+07/07/2024
+Period:
+01/06/2024 - 30/06/2024
+INVOICE
+Description
+Room Sales
+Commission
+D10 - Additional invoice for the reservation 4701280459
+EUR 12.24
+D10 - Additional invoice for the reservation 4533667647
+EUR 11.02
+Total amount due
+EUR 23.26
+Payment Due: July 20, 2024
+Deutsche Bank AG, Amsterdam Branch
+Herengracht 450-454
+1017 CA Amsterdam, The Netherlands
+SWIFT: DEUTNL2A
+ACCOUNT: 0265132983
+IBAN: NL77DEUTO265132983
+ACCOUNT HOLDER: Booking.com B.V.
+ACCOUNT CURRENCY: EUR
+The withholding tax is the responsibility of "the client"
+The place of services performance from abroad.
+La retenue à la source est à la charge du donneur d'ordre
+Bodshatbomby
+Le lieu d'exécution des prestations à partir de l'étranger.
+Oosteldokskade 163
+1011OL Amsterdam
+et
+PLEASE BE AWARE THAT OUR INVOICES ARE BASED ON DEPARTURE DATE AND D J a ARRAAL DATE
+For a detailed overview of reservations please log in to your Extranet (http://www.bodking.com/hotelaccess), go to
+Finance tab and click on "Reservation Statements"
+For finance and invoice related questions,
+please visit our PARTNER HELP CENTER
+1/1

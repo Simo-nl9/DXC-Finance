@@ -1,12 +1,11 @@
-"""
-Main extraction module combining OCR, LLM, and rules-based extraction
-"""
+"""Main extraction module combining OCR, LLM, and rules-based extraction."""
+
 import os
 import logging
-from typing import Dict, Any, Optional
 import datetime
+from typing import Dict, Any, Optional
 
-from ocr import extract_text, check_tesseract_available
+from ocr import extract_text
 from llm import extract_with_llm, check_ollama_available
 from rules import extract_with_rules
 from schemas import InvoiceExtract, ExtractResponse
@@ -16,44 +15,61 @@ logger = logging.getLogger(__name__)
 
 CONFIDENCE_THRESHOLD = float(os.getenv('CONFIDENCE_THRESHOLD', '0.7'))
 
-# === DEBUG ADDED START ===
-# The following helper writes the OCR text to disk when the
-# environment variable `DEBUG_OCR_TO_FILE` is set (true/1/yes).
-# This is intended for local debugging only so you can inspect
-# the exact text that will be sent to the LLM. Remove this block
-# when you no longer need it.
-# Environment vars:
-# - DEBUG_OCR_TO_FILE (default: false) : enable writing OCR text to files
-# - DEBUG_OCR_PATH (default: ./ocr_debug) : directory to write files to
-# - DEBUG_OCR_MAX_CHARS (default: 20000) : maximum characters to write (truncates)
-def _dump_ocr_debug_to_file(text: str) -> None:
-    """Write OCR text to a timestamped file for offline inspection.
 
-    This helper is added for debugging and is safe to remove later.
-    It checks `DEBUG_OCR_TO_FILE` before doing any IO.
+def _maybe_dump_ocr_text(text: str, *, ocr_method: str, ocr_confidence: float) -> None:
+    """Optionally write raw OCR text to disk for debugging.
+
+    Controlled by env vars:
+    - OCR_DEBUG_TO_FILE (default: false)
+    - OCR_DEBUG_PATH (default: ./ocr_debug)
+    - OCR_DEBUG_MAX_CHARS (default: 20000)
     """
-    if os.getenv("DEBUG_OCR_TO_FILE", "false").lower() not in ("1", "true", "yes"):
+    enabled = os.getenv("OCR_DEBUG_TO_FILE")
+    if enabled is None:
+        enabled = os.getenv("DEBUG_OCR_TO_FILE", "false")
+    if str(enabled).lower() not in ("1", "true", "yes"):
+        return
+    if not text or not text.strip():
         return
 
-    out_dir = os.getenv("DEBUG_OCR_PATH", os.path.join(os.path.dirname(__file__), "ocr_debug"))
+    out_dir = os.getenv("OCR_DEBUG_PATH") or os.getenv("DEBUG_OCR_PATH")
+    if not out_dir:
+        out_dir = os.path.join(os.path.dirname(__file__), "ocr_debug")
+    else:
+        # If a relative path is provided (e.g. ./ocr_debug), resolve it relative
+        # to the ai-service folder so behavior is stable regardless of cwd.
+        if not os.path.isabs(out_dir):
+            out_dir = os.path.join(os.path.dirname(__file__), out_dir)
     try:
         os.makedirs(out_dir, exist_ok=True)
     except Exception:
-        # If we cannot create the directory, don't crash the pipeline.
         logger.exception("Failed to create OCR debug directory")
         return
 
-    max_chars = int(os.getenv("DEBUG_OCR_MAX_CHARS", "20000"))
+    try:
+        max_chars_raw = os.getenv("OCR_DEBUG_MAX_CHARS")
+        if max_chars_raw is None:
+            max_chars_raw = os.getenv("DEBUG_OCR_MAX_CHARS", "20000")
+        max_chars = int(max_chars_raw)
+    except Exception:
+        max_chars = 20000
+
     payload = text if len(text) <= max_chars else text[:max_chars] + "\n\n...[truncated]"
-    fname = datetime.datetime.utcnow().strftime("ocr_%Y%m%dT%H%M%S_%f.txt")
+    header = (
+        f"# ocr_method: {ocr_method}\n"
+        f"# ocr_confidence: {round(float(ocr_confidence or 0.0), 3)}\n"
+        f"# ts_utc: {datetime.datetime.utcnow().isoformat()}Z\n\n"
+    )
+
+    fname = datetime.datetime.utcnow().strftime(f"ocr_%Y%m%dT%H%M%S_%f_{ocr_method}.txt")
     fpath = os.path.join(out_dir, fname)
     try:
         with open(fpath, "w", encoding="utf-8") as f:
+            f.write(header)
             f.write(payload)
-        logger.debug(f"Wrote OCR debug file: {fpath}")
+        logger.info("Wrote OCR debug file: %s", fpath)
     except Exception:
         logger.exception("Failed to write OCR debug file")
-# === DEBUG ADDED END ===
 
 
 def merge_extractions(
@@ -136,14 +152,9 @@ async def extract_invoice_data(file_path: str) -> ExtractResponse:
         )
     
     logger.info(f"Extracted {len(text)} chars using {ocr_method} method")
-    # === DEBUG CALL ADDED START ===
-    # Write the raw OCR text to a debug file if enabled via env var
-    # (see the helper above). This call is safe to remove later.
-    try:
-        _dump_ocr_debug_to_file(text)
-    except Exception:
-        logger.exception("OCR debug dump failed")
-    # === DEBUG CALL ADDED END ===
+
+    # Optional: dump the raw OCR text to disk for inspection
+    _maybe_dump_ocr_text(text, ocr_method=ocr_method, ocr_confidence=ocr_confidence)
     
     # Step 2: Rules-based extraction (used as hints + to fill gaps)
     rules_data, rules_confidence = extract_with_rules(text)

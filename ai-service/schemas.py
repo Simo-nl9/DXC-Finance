@@ -80,7 +80,8 @@ class HealthResponse(BaseModel):
     ok: bool
     timestamp: str
     ollama_available: bool = False
-    # New field name
+    doctr_available: bool = False
+    # Backwards-compatible legacy field name
     tesseract_available: bool = False
 
 

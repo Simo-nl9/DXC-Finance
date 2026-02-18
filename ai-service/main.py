@@ -20,7 +20,7 @@ from schemas import (
 )
 from extract import extract_invoice_data
 from anomalies import check_anomalies
-from ocr import check_tesseract_available, extract_text
+from ocr import check_doctr_available, extract_text
 from llm import check_ollama_available
 from prompt_memory import get_prompt_memory
 
@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 # Load environment variables
 from dotenv import load_dotenv
-load_dotenv()
+load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), ".env"))
 
 
 @asynccontextmanager
@@ -42,14 +42,14 @@ async def lifespan(app: FastAPI):
     logger.info("AI Service starting up...")
     
     # Check dependencies
-    tesseract_ok = check_tesseract_available()
+    doctr_ok = check_doctr_available()
     ollama_ok = await check_ollama_available()
 
-    logger.info(f"Tesseract available: {tesseract_ok}")
+    logger.info(f"DocTR available: {doctr_ok}")
     logger.info(f"Ollama available: {ollama_ok}")
 
-    if not tesseract_ok:
-        logger.warning("Tesseract/pytesseract not available - OCR features will be limited")
+    if not doctr_ok:
+        logger.warning("DocTR not available - OCR features will be disabled")
     if not ollama_ok:
         logger.warning("Ollama not available - LLM features will be disabled, using rules fallback")
     
@@ -78,12 +78,12 @@ app.add_middleware(
 @app.get("/health", response_model=HealthResponse)
 async def health_check():
     """Health check endpoint"""
-    tesseract_ok = check_tesseract_available()
+    doctr_ok = check_doctr_available()
     return HealthResponse(
         ok=True,
         timestamp=datetime.now().isoformat(),
         ollama_available=await check_ollama_available(),
-        tesseract_available=tesseract_ok
+        doctr_available=doctr_ok
     )
 
 
@@ -138,6 +138,75 @@ async def ocr_extract(
         )
     finally:
         # Clean up temp file
+        if temp_file_path and os.path.exists(temp_file_path):
+            try:
+                os.unlink(temp_file_path)
+            except Exception:
+                pass
+
+
+@app.post("/ocr-text")
+async def ocr_text(
+    file: UploadFile = File(None),
+    file_path: str = Form(None),
+    max_pages: int = Form(None),
+    max_chars: int = Form(20000),
+):
+    """Debug endpoint: return raw DocTR text output (no LLM).
+
+    Accepts either:
+    - Multipart file upload
+    - Form field with file_path
+    """
+    temp_file_path = None
+
+    try:
+        if max_pages is None:
+            max_pages = int(os.getenv('MAX_PAGES', '5'))
+
+        if file:
+            suffix = os.path.splitext(file.filename)[1] if file.filename else '.pdf'
+            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as temp_file:
+                shutil.copyfileobj(file.file, temp_file)
+                temp_file_path = temp_file.name
+
+            target_path = temp_file_path
+        elif file_path:
+            if not os.path.exists(file_path):
+                raise HTTPException(status_code=404, detail=f"File not found: {file_path}")
+            target_path = file_path
+        else:
+            raise HTTPException(status_code=400, detail="Either file upload or file_path is required")
+
+        text, ocr_confidence, ocr_method = extract_text(target_path, max_pages)
+        text = text or ""
+
+        if ocr_method in ("ocr_unavailable",):
+            raise HTTPException(status_code=503, detail="DocTR OCR is not available in this environment")
+
+        if (not text.strip()) and ocr_method in ("error",):
+            raise HTTPException(status_code=400, detail="Could not extract text (unsupported file type or OCR failure)")
+
+        truncated = False
+        if max_chars is not None and max_chars > 0 and len(text) > max_chars:
+            text = text[:max_chars]
+            truncated = True
+
+        return {
+            "text": text,
+            "confidence": round(float(ocr_confidence or 0.0), 3),
+            "method": ocr_method,
+            "text_length": len(text),
+            "truncated": truncated,
+            "doctr_available": check_doctr_available(),
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"OCR text error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
         if temp_file_path and os.path.exists(temp_file_path):
             try:
                 os.unlink(temp_file_path)

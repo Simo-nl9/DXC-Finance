@@ -20,7 +20,7 @@ from prompt_memory import get_prompt_memory, PromptExample
 logger = logging.getLogger(__name__)
 
 OLLAMA_HOST = os.getenv('OLLAMA_HOST', 'http://localhost:11434')
-OLLAMA_MODEL = os.getenv('OLLAMA_MODEL', 'llama2')
+OLLAMA_MODEL = os.getenv('OLLAMA_MODEL', 'mistral')
 OLLAMA_TIMEOUT = float(os.getenv('OLLAMA_TIMEOUT', '240.0'))
 OLLAMA_RETRIES = int(os.getenv('OLLAMA_RETRIES', '2'))
 OLLAMA_BACKOFF = float(os.getenv('OLLAMA_BACKOFF', '1.0'))
@@ -56,7 +56,25 @@ Normalization rules:
 - Convert ALL dates to YYYY-MM-DD (day-first for formats like 11/02/2030).
 - Amounts must be numeric (no currency symbols). Use dot for decimals.
 - "amountTotal" is the final amount payable (e.g. Total, Total TTC, Balance Due, Amount Due).
-- "supplierName" is the company issuing the invoice (not the customer).
+- "supplierName" is the legal entity issuing the invoice and requesting payment.
+- "invoiceNumber" is the identifier explicitly labeled as an invoice number (e.g. "Invoice #", "Invoice No", "INVOICE #:" or "#: 12345").
+
+Important supplier rules (do not break these):
+- The supplier is the legal entity issuing the invoice.
+- The supplier usually appears near VAT number, registration number, legal address, or bank/payment instructions.
+- Do NOT confuse customer, hotel, accommodation/property name, or service location with the supplier.
+- If multiple company names appear, choose the one associated with payment instructions (e.g., ACCOUNT HOLDER / IBAN / SWIFT) or legal identifiers (VAT/registration).
+
+Disambiguation checklist for "supplierName":
+- Prefer the company next to: "VAT", "Registered", "Registration No", "IBAN", "SWIFT", "Account holder", bank name/address.
+- Ignore names next to: "Hotel", "Accommodation number", property address/city, reservation statements, guest/service location.
+- Platform/marketplace invoices: the platform can be the supplier even if the hotel/property is mentioned elsewhere.
+
+Important invoiceNumber rules (do not break these):
+- Prefer values next to labels like: "Invoice", "Invoice #", "Invoice No", "INVOICE #:" or "#:" directly under an INVOICE title.
+- Do NOT use "Order ID", "Reservation", "Booking", "Confirmation", "PO" / "Purchase Order" as the invoice number.
+- If both an invoice number and an order/reservation id are present, choose the invoice number.
+- If multiple invoice-like identifiers appear, prefer the one closest to the INVOICE header and typically shorter/simpler (often numeric).
 
 {examples_block}
 
@@ -74,6 +92,15 @@ REPAIR_PROMPT = """You previously extracted JSON from an invoice OCR text, but i
 
 Fix the JSON so it matches the required schema and normalization rules.
 Return ONLY corrected JSON.
+
+Important supplier rules (do not break these):
+- "supplierName" is the legal entity issuing the invoice and requesting payment.
+- Prefer the company associated with VAT/registration/bank/payment instructions.
+- Do NOT use the hotel/property/accommodation/service location name as "supplierName".
+
+Important invoiceNumber rules (do not break these):
+- "invoiceNumber" must come from an explicit invoice label ("Invoice #", "Invoice No", "INVOICE #:" or "#:").
+- Do NOT use Order ID / Reservation / Booking / Confirmation / PO as the invoice number.
 
 Validation errors:
 {errors}
