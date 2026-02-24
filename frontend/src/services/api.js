@@ -5,6 +5,11 @@ const API_URL = import.meta.env.VITE_API_URL || ''
 class ApiClient {
   constructor() {
     this.baseUrl = API_URL
+    this.onUnauthorized = null
+  }
+
+  setUnauthorizedCallback(callback) {
+    this.onUnauthorized = callback
   }
 
   getToken() {
@@ -36,6 +41,10 @@ class ApiClient {
     const data = await response.json().catch(() => null)
 
     if (!response.ok) {
+      if (response.status === 401 && this.onUnauthorized) {
+        this.onUnauthorized()
+      }
+      
       const error = new Error(data?.error || 'Request failed')
       error.status = response.status
       error.data = data

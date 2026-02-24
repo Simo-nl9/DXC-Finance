@@ -64,3 +64,4 @@ backend/uploads/**
 copilot-instructions.md
 dns-preload.js
 promptsteps.txt
+ai-service/ocr_debug/

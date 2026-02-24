@@ -743,6 +743,9 @@ const InvoiceDetail = () => {
                       {entry.action === 'ack-anomaly' && (
                         <ExclamationTriangleIcon className="h-4 w-4 text-yellow-500" />
                       )}
+                      {entry.action === 'status-change' && (
+                        <ArrowPathIcon className="h-4 w-4 text-blue-500" />
+                      )}
                       {!['create', 'update', 'approve', 'reject', 'post', 'lock', 'ack-anomaly', 'status-change'].includes(entry.action) && (
                         <ClockIcon className="h-4 w-4 text-gray-400" />
                       )}

@@ -1,4 +1,5 @@
 import { createContext, useReducer, useEffect } from 'react'
+import api from '../services/api'
 
 export const AuthContext = createContext()
 
@@ -27,6 +28,26 @@ export const AuthContextProvider = ({ children }) => {
       dispatch({ type: 'LOGIN', payload: user }) 
     } else {
       dispatch({ type: 'SET_LOADING', payload: false })
+    }
+
+    // Handle 401 Unauthorized errors from API
+    api.setUnauthorizedCallback(() => {
+      localStorage.removeItem('user')
+      dispatch({ type: 'LOGOUT' })
+    })
+
+    // Handle logout from other tabs
+    const handleStorageChange = (e) => {
+      if (e.key === 'user' && !e.newValue) {
+        dispatch({ type: 'LOGOUT' })
+      }
+    }
+
+    window.addEventListener('storage', handleStorageChange)
+
+    return () => {
+      window.removeEventListener('storage', handleStorageChange)
+      api.setUnauthorizedCallback(null) 
     }
   }, [])
   
