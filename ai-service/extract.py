@@ -9,7 +9,6 @@ from ocr import extract_text
 from llm import extract_with_llm, check_llm_available
 from rules import extract_with_rules
 from schemas import InvoiceExtract, ExtractResponse
-from prompt_memory import get_prompt_memory
 
 logger = logging.getLogger(__name__)
 
@@ -215,23 +214,9 @@ async def extract_invoice_data(file_path: str) -> ExtractResponse:
         rules_data, rules_confidence * ocr_confidence
     )
 
-    # Optional: auto-learn prompt examples from high-confidence extractions
-    if os.getenv("PROMPT_EXAMPLES_AUTO_LEARN", "false").lower() in ("1", "true", "yes"):
-        try:
-            learn_min = float(os.getenv("PROMPT_EXAMPLES_LEARN_MIN_CONF", "0.85"))
-            if final_confidence >= learn_min and merged_data.get("supplierName") and merged_data.get("amountTotal") and merged_data.get("dateIssued"):
-                ex_data = {k: merged_data.get(k) for k in ("supplierName", "invoiceNumber", "dateIssued", "dueDate", "currency", "amountTotal", "contactInfo")}
-                get_prompt_memory().add_example(
-                    ocr_text=text,
-                    extracted=ex_data,
-                    meta={
-                        "method": method,
-                        "confidence": round(final_confidence, 3),
-                        "ocr_method": ocr_method,
-                    },
-                )
-        except Exception:
-            logger.exception("Prompt example auto-learn failed")
+    # Prompt-memory learning is intentionally handled ONLY via explicit human feedback
+    # (backend invoice update -> AI service /learn-example). This prevents the system
+    # from reinforcing extraction mistakes automatically.
     
     # Build response
     invoice_extract = InvoiceExtract(

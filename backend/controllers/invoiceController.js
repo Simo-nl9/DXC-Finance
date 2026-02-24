@@ -221,6 +221,7 @@ const uploadInvoice = async (req, res) => {
       entityId: invoice._id,
       action: 'create',
       actor: req.user._id,
+      organization: organizationId,
       note: `File uploaded: ${req.file.originalname}`,
       ipAddress: req.ip,
       userAgent: req.get('User-Agent')
@@ -252,6 +253,7 @@ const uploadInvoice = async (req, res) => {
         entityId: invoice._id,
         action: 'status-change',
         actor: req.user._id,
+        organization: organizationId,
         changes: [{ field: 'status', old: 'uploaded', new: 'extraction_failed' }],
         note: `Extraction failed: ${invoice.extractionError}`,
         ipAddress: req.ip,
@@ -322,6 +324,7 @@ const uploadInvoice = async (req, res) => {
       entityId: invoice._id,
       action: 'status-change',
       actor: req.user._id,
+      organization: organizationId,
       changes: [{ field: 'status', old: 'uploaded', new: 'extracted' }],
       note: `Extraction completed with ${(extraction.confidence * 100).toFixed(0)}% confidence`,
       snapshot: { extraction: invoice.extraction, anomalies: invoice.anomalies },
@@ -428,6 +431,7 @@ const confirmUpload = async (req, res) => {
       entityId: invoice._id,
       action: 'status-change',
       actor: req.user._id,
+      organization: invoice.organization,
       changes: [{ field: 'status', old: 'uploaded', new: 'extracted' }],
       note: 'Upload confirmed with missing fields warning',
       snapshot: { extraction: invoice.extraction, anomalies: invoice.anomalies },
@@ -484,6 +488,7 @@ const cancelUpload = async (req, res) => {
       entityId: id,
       action: 'update',
       actor: req.user._id,
+      organization: invoice.organization,
       note: 'Invoice upload canceled',
       ipAddress: req.ip,
       userAgent: req.get('User-Agent')
@@ -530,10 +535,12 @@ const getInvoices = async (req, res) => {
       filter.supplierName = { $regex: supplier, $options: 'i' }
     }
     
-    if (dateFrom || dateTo) {
+    const dateFromParsed = parseDateStart(dateFrom)
+    const dateToParsed = parseDateEndInclusive(dateTo)
+    if (dateFromParsed || dateToParsed) {
       filter.dateIssued = {}
-      if (dateFrom) filter.dateIssued.$gte = new Date(dateFrom)
-      if (dateTo) filter.dateIssued.$lte = new Date(dateTo)
+      if (dateFromParsed) filter.dateIssued.$gte = dateFromParsed
+      if (dateToParsed) filter.dateIssued.$lte = dateToParsed
     }
 
     const sortObj = {}
@@ -928,6 +935,7 @@ const updateInvoice = async (req, res) => {
         entityId: invoice._id,
         action: 'update',
         actor: req.user._id,
+        organization: invoice.organization,
         changes,
         note: wasApproved ? 'Invoice edited - approval reset' : wasExtractionFailed ? 'Invoice manually edited after extraction failure' : undefined,
         snapshot: { anomalies: invoice.anomalies },

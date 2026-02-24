@@ -162,6 +162,7 @@ class PromptMemory:
         ocr_text: str,
         k: int = 3,
         min_similarity: float = 0.18,
+        meta_source: Optional[str] = None,
     ) -> List[PromptExample]:
         if not ocr_text:
             return []
@@ -171,6 +172,12 @@ class PromptMemory:
 
         scored: List[PromptExample] = []
         for obj in self._read_lines():
+            if meta_source:
+                meta = obj.get("meta") or {}
+                if not isinstance(meta, dict):
+                    continue
+                if meta.get("source") != meta_source:
+                    continue
             ocr = obj.get("ocr") or ""
             data = obj.get("data") or {}
             if not isinstance(data, dict):

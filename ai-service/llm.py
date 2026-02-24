@@ -473,7 +473,8 @@ async def extract_with_llm(
         try:
             k = int(os.getenv("PROMPT_EXAMPLES_MAX", "3"))
             min_sim = float(os.getenv("PROMPT_EXAMPLES_MIN_SIM", "0.18"))
-            examples = get_prompt_memory().retrieve(text, k=k, min_similarity=min_sim)
+            # Only use examples that were stored via explicit human feedback (invoice updates).
+            examples = get_prompt_memory().retrieve(text, k=k, min_similarity=min_sim, meta_source="learn-example")
         except Exception:
             examples = []
 
