@@ -29,7 +29,7 @@ const resolveInvoiceFilePath = (invoiceFilePath) => {
 const extractInvoiceData = async (filePath) => {
   try {
     // Use JSON endpoint which accepts { file_path } in the request body
-    // Timeout must be long enough to cover AI service retries (OLLAMA_RETRIES * OLLAMA_TIMEOUT + backoff)
+    // Timeout must be long enough to cover OCR + GitHub LLM calls
     const response = await axios.post(`${PY_AI_BASE_URL}/ocr-extract-json`, {
       file_path: filePath
     }, {

@@ -79,10 +79,8 @@ class HealthResponse(BaseModel):
     """Health check response"""
     ok: bool
     timestamp: str
-    ollama_available: bool = False
+    llm_available: bool = False
     doctr_available: bool = False
-    # Backwards-compatible legacy field name
-    tesseract_available: bool = False
 
 
 class LearnExampleRequest(BaseModel):

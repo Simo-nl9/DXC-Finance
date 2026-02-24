@@ -6,7 +6,7 @@ import datetime
 from typing import Dict, Any, Optional
 
 from ocr import extract_text
-from llm import extract_with_llm, check_ollama_available
+from llm import extract_with_llm, check_llm_available
 from rules import extract_with_rules
 from schemas import InvoiceExtract, ExtractResponse
 from prompt_memory import get_prompt_memory
@@ -166,8 +166,8 @@ async def extract_invoice_data(file_path: str) -> ExtractResponse:
     llm_confidence = 0.0
     llm_failed = False
     
-    ollama_available = await check_ollama_available()
-    if ollama_available:
+    llm_available = await check_llm_available()
+    if llm_available:
         try:
             llm_data, llm_confidence = await extract_with_llm(text, hints=rules_data)
             logger.info(f"LLM extraction confidence: {llm_confidence:.2f}")
@@ -180,7 +180,7 @@ async def extract_invoice_data(file_path: str) -> ExtractResponse:
             logger.error(f"LLM extraction failed: {e}")
     else:
         llm_failed = True
-        logger.warning("Ollama not available, extraction cannot proceed")
+        logger.warning("LLM provider not available, extraction cannot proceed")
     
     # If LLM failed, return an error — do not fall back to rules-only
     if llm_failed:
@@ -204,7 +204,7 @@ async def extract_invoice_data(file_path: str) -> ExtractResponse:
                 "llm_confidence": None,
                 "rules_confidence": round(rules_confidence, 3) if rules_data else 0.0,
                 "text_length": len(text),
-                "ollama_available": ollama_available
+                "llm_available": llm_available
             },
             error="LLM extraction failed or unavailable. Invoice requires LLM for reliable extraction."
         )
@@ -254,6 +254,6 @@ async def extract_invoice_data(file_path: str) -> ExtractResponse:
             "llm_confidence": round(llm_confidence, 3) if llm_data else None,
             "rules_confidence": round(rules_confidence, 3),
             "text_length": len(text),
-            "ollama_available": ollama_available
+            "llm_available": llm_available
         }
     )

@@ -12,6 +12,10 @@ from pydantic import ValidationError
 import tempfile
 import shutil
 
+# Load environment variables early so imported modules can read them
+from dotenv import load_dotenv
+load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), ".env"))
+
 from schemas import (
     ExtractRequest, ExtractResponse, 
     AnomalyCheckRequest, AnomalyCheckResponse,
@@ -21,7 +25,7 @@ from schemas import (
 from extract import extract_invoice_data
 from anomalies import check_anomalies
 from ocr import check_doctr_available, extract_text
-from llm import check_ollama_available
+from llm import check_llm_available
 from prompt_memory import get_prompt_memory
 
 # Configure logging
@@ -31,10 +35,6 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# Load environment variables
-from dotenv import load_dotenv
-load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), ".env"))
-
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -43,15 +43,15 @@ async def lifespan(app: FastAPI):
     
     # Check dependencies
     doctr_ok = check_doctr_available()
-    ollama_ok = await check_ollama_available()
+    llm_ok = await check_llm_available()
 
     logger.info(f"DocTR available: {doctr_ok}")
-    logger.info(f"Ollama available: {ollama_ok}")
+    logger.info(f"LLM available: {llm_ok}")
 
     if not doctr_ok:
         logger.warning("DocTR not available - OCR features will be disabled")
-    if not ollama_ok:
-        logger.warning("Ollama not available - LLM features will be disabled, using rules fallback")
+    if not llm_ok:
+        logger.warning("LLM not available - LLM features will be disabled, using rules fallback")
     
     yield
     
@@ -82,7 +82,7 @@ async def health_check():
     return HealthResponse(
         ok=True,
         timestamp=datetime.now().isoformat(),
-        ollama_available=await check_ollama_available(),
+        llm_available=await check_llm_available(),
         doctr_available=doctr_ok
     )
 

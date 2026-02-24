@@ -1,0 +1,80 @@
+# ocr_method: doctr_image
+# ocr_confidence: 0.95
+# ts_utc: 2026-02-18T15:31:50.626425Z
+
+ESPACE TRANSIT
+Votre lien logistique au Maroc
+Casablanca, le 17/05/2021
+RELEVE D'IDENTITE BANCAIRE
+BANQUE : S.G.M.B. AGENCE : TZ EMILE ZOLA
+SCHENKER MAROC
+BAN
+C. VILLE
+N DE COMPTE CLE RIB
+PC ACTIVITE OUKACHA 3 TR BAT 1& 2
+022
+780
+000 068 0005197032
+74
+BD MLY: SLIMANE CASABLANCA
+CODE SWIFT : SGMBMAMC068
+ICE No 001524191000063
+FACTURE No : C21005099
+No Client : 342123330
+Réf.
+: CASO121005079
+No Dossier 1MD21101420
+Concerne : 1 TC40 COLLES
+D.U.M.
+10/62367F DU 08/05/2021
+M / S : (CP)
+Exp./Dest. : HENKEL
+Date de livr:
+Valeur DH : 525 940,00
+Poids Brut:20 899,76 Kg
+Poids Ne et 319 540,16 Kg
+CODE
+DESIGNATION
+T.V.A. POUR INFO TAXABLE
+NON TAXABLE
+DEB127 Droits de douane
+105 453,00
+106 920,00
+CODE BASE TAUX MONTANT
+TAXABLE NON TAXABLE TOTAL T.T.C. TOTAL NET
+ACOMPTE
+0,00 106 920,00
+0,00 106 920,00
+0,00
+TOTAL TAXES
+0,00
+NET A PAYER
+Arrêtée laj présente facture à la somme de :
+106 920,00
+Cent six mille neuf cent vingt DHS
+PIECES JOINTES
+1) F.L.12795
+6)
+11)
+2) TICKET DE PAIEMENT
+7)
+12)
+3)
+8)
+13)
+4)
+9)
+14)
+5)
+10)
+15)
+Capital 5.000.000 Dhs Agrément douane 842 IATA 54-4-7096 - R.C. 56187 Patente 32179551 C.N.S.S. 2105650 - I.F. 01600966
+ICE : 001529406000005
+ESPACE TRANSIT S.A.R.L.
+Téléphone : +212.522.317.473
+25 rue Karatchi
+Fax: : +212.522.316.858
+20110 Casablanca
+Email : financier@espacetransit.com
+Maroc
+Site web : www.espacetransit.com

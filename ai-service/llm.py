@@ -1,4 +1,4 @@
-"""LLM module for extracting structured invoice data using Ollama.
+"""LLM module for extracting structured invoice data using GitHub Models.
 
 This module is designed to handle diverse invoice formats by:
 - Using a strict schema (keys + types + normalization rules)
@@ -19,11 +19,16 @@ from prompt_memory import get_prompt_memory, PromptExample
 
 logger = logging.getLogger(__name__)
 
-OLLAMA_HOST = os.getenv('OLLAMA_HOST', 'http://localhost:11434')
-OLLAMA_MODEL = os.getenv('OLLAMA_MODEL', 'mistral')
-OLLAMA_TIMEOUT = float(os.getenv('OLLAMA_TIMEOUT', '240.0'))
-OLLAMA_RETRIES = int(os.getenv('OLLAMA_RETRIES', '2'))
-OLLAMA_BACKOFF = float(os.getenv('OLLAMA_BACKOFF', '1.0'))
+# GitHub Models (GitHub AI) configuration
+# Uses the GitHub model inference endpoint: https://models.github.ai/inference
+DEFAULT_GITHUB_MODELS_ENDPOINT = "https://models.github.ai/inference"
+DEFAULT_GITHUB_MODEL = "openai/gpt-4.1"
+
+# LLM provider selection
+# This app is configured to use GitHub Models only.
+# `LLM_PROVIDER` is kept for compatibility/config visibility, but anything
+# other than "github" is ignored.
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "github").strip().lower()
 
 ALLOWED_KEYS: Tuple[str, ...] = (
     "supplierName",
@@ -166,70 +171,113 @@ def build_extraction_prompt(
     )
 
 
-async def call_ollama(prompt: str, timeout: float | None = None) -> Optional[str]:
-    """
-    Call Ollama API with retries and configurable timeouts.
+async def call_github_models(prompt: str, timeout: float | None = None) -> Optional[str]:
+    """Call GitHub Models chat completions endpoint.
 
-    Uses `OLLAMA_RETRIES` and `OLLAMA_BACKOFF` for simple exponential backoff.
-    Returns generated text or None on failure.
+    Auth uses the GitHub token in the `api-key` header (same as AzureKeyCredential).
+    Returns the assistant message content string, or None on failure.
     """
+    token = os.getenv("GITHUB_TOKEN")
+    if not token:
+        logger.error("GITHUB_TOKEN is not set; cannot call GitHub Models")
+        return None
+
     if timeout is None:
-        timeout = OLLAMA_TIMEOUT
+        try:
+            timeout = float(os.getenv("GITHUB_TIMEOUT", "90.0"))
+        except Exception:
+            timeout = 90.0
 
-    # httpx.Timeout(connect, read, write, pool)
     httpx_timeout = httpx.Timeout(
         connect=10.0,
         read=timeout,
         write=30.0,
-        pool=60.0
+        pool=60.0,
     )
 
-    for attempt in range(OLLAMA_RETRIES + 1):
+    endpoint = os.getenv("GITHUB_MODELS_ENDPOINT", DEFAULT_GITHUB_MODELS_ENDPOINT)
+    model = os.getenv("GITHUB_MODEL", DEFAULT_GITHUB_MODEL)
+
+    url = f"{endpoint.rstrip('/')}/chat/completions"
+
+    payload = {
+        "messages": [
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0.0,
+        "top_p": 1.0,
+        "model": model,
+    }
+
+    headers = {
+        "api-key": token,
+        "authorization": f"Bearer {token}",
+        "accept": "application/json",
+        "content-type": "application/json",
+    }
+
+    try:
+        retries = int(os.getenv("GITHUB_RETRIES", "2"))
+    except Exception:
+        retries = 2
+    try:
+        backoff = float(os.getenv("GITHUB_BACKOFF", "1.0"))
+    except Exception:
+        backoff = 1.0
+
+    for attempt in range(retries + 1):
         try:
             start = time.monotonic()
             async with httpx.AsyncClient(timeout=httpx_timeout) as client:
-                response = await client.post(
-                    f"{OLLAMA_HOST}/api/generate",
-                    json={
-                        "model": OLLAMA_MODEL,
-                        "prompt": prompt,
-                        "stream": False,
-                        "options": {
-                            "temperature": 0.0,
-                            "num_predict": 800
-                        }
-                    }
-                )
+                response = await client.post(url, headers=headers, json=payload)
 
             duration = time.monotonic() - start
 
             if response.status_code == 200:
                 data = response.json()
-                logger.info(f"Ollama request success ({duration:.1f}s)")
-                return data.get('response', '')
+                content = (
+                    (data.get("choices") or [{}])[0]
+                    .get("message", {})
+                    .get("content")
+                )
+                logger.info(f"GitHub Models request success ({duration:.1f}s)")
+                return content if isinstance(content, str) else None
 
-            # Retry on transient server errors / rate limits
             if response.status_code in (429, 500, 502, 503, 504):
-                logger.warning(f"Ollama transient error {response.status_code}, attempt {attempt + 1}")
-                if attempt < OLLAMA_RETRIES:
-                    await asyncio.sleep(OLLAMA_BACKOFF * (2 ** attempt))
+                logger.warning(
+                    f"GitHub Models transient error {response.status_code}, attempt {attempt + 1}"
+                )
+                if attempt < retries:
+                    await asyncio.sleep(backoff * (2 ** attempt))
                     continue
-                logger.error(f"Ollama API error after retries: {response.status_code} - {response.text}")
+                logger.error(
+                    f"GitHub Models API error after retries: {response.status_code} - {response.text}"
+                )
                 return None
 
-            # Non-retryable HTTP error
-            logger.error(f"Ollama API error: {response.status_code} - {response.text}")
+            logger.error(
+                f"GitHub Models API error: {response.status_code} - {response.text}"
+            )
             return None
 
         except httpx.TimeoutException:
-            logger.warning(f"Ollama request timed out (attempt {attempt + 1})")
-            if attempt < OLLAMA_RETRIES:
-                await asyncio.sleep(OLLAMA_BACKOFF * (2 ** attempt))
+            logger.warning(f"GitHub Models request timed out (attempt {attempt + 1})")
+            if attempt < retries:
+                await asyncio.sleep(backoff * (2 ** attempt))
                 continue
             return None
         except Exception as e:
-            logger.error(f"Ollama request failed: {e}")
+            logger.error(f"GitHub Models request failed: {e}")
             return None
+
+
+def _effective_provider() -> str:
+    # Force GitHub Models.
+    return "github"
+
+
+async def call_llm(prompt: str, timeout: float | None = None) -> Optional[str]:
+    return await call_github_models(prompt, timeout=timeout)
 
 
 def parse_llm_response(response: str) -> Optional[Dict[str, Any]]:
@@ -393,7 +441,7 @@ async def _repair_once(text: str, previous: Dict[str, Any], errors: List[str]) -
         text=text,
         previous_json=json.dumps(previous, ensure_ascii=False),
     )
-    response = await call_ollama(prompt, timeout=OLLAMA_TIMEOUT)
+    response = await call_llm(prompt)
     if not response:
         return None
     return parse_llm_response(response)
@@ -431,7 +479,7 @@ async def extract_with_llm(
 
     prompt = build_extraction_prompt(text, examples=examples, hints=hints)
 
-    response = await call_ollama(prompt, timeout=OLLAMA_TIMEOUT)
+    response = await call_llm(prompt)
     
     if not response:
         return None, 0.0
@@ -473,20 +521,7 @@ async def extract_with_llm(
     return data, float(confidence)
 
 
-async def check_ollama_available() -> bool:
-    """Check if Ollama is available and the model is loaded"""
-    try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            response = await client.get(f"{OLLAMA_HOST}/api/tags")
-            if response.status_code == 200:
-                data = response.json()
-                models = [m.get('name', '').split(':')[0] for m in data.get('models', [])]
-                model_base = OLLAMA_MODEL.split(':')[0]
-                available = model_base in models
-                if not available:
-                    logger.warning(f"Model {OLLAMA_MODEL} not found. Available: {models}")
-                return available
-            return False
-    except Exception as e:
-        logger.error(f"Ollama health check failed: {e}")
-        return False
+async def check_llm_available() -> bool:
+    """Check whether the configured LLM provider is available."""
+    # Avoid a network call on startup; just require a token.
+    return bool(os.getenv("GITHUB_TOKEN"))

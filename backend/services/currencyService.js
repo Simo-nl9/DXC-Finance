@@ -15,6 +15,21 @@ const axios = require('axios')
 const RATES_API_URL = 'https://api.frankfurter.dev/v1/latest?base=USD'
 const CACHE_TTL_MS = parseInt(process.env.EXCHANGE_RATE_CACHE_TTL_MS) || 3600000 // 1 hour
 
+const normalizeCurrencyCode = (value) => {
+  if (!value) return null
+
+  const raw = String(value).toUpperCase().trim()
+
+  // Common aliases seen in invoices / OCR output
+  if (raw === 'DH' || raw === 'DHS' || raw === 'DIRHAM' || raw === 'DIRHAMS') return 'MAD'
+
+  // Handle long-form names (e.g. "Moroccan Dirham")
+  const compact = raw.replace(/[^A-Z]/g, '')
+  if (compact === 'MOROCCANDIRHAM' || compact === 'MOROCCANDIRHAMS') return 'MAD'
+
+  return raw
+}
+
 // Hardcoded fallback rates (approximate, last updated Feb 2026)
 // These are ONLY used when the live API is unreachable.
 const FALLBACK_RATES = {
@@ -107,7 +122,10 @@ const convertToUSD = async (amount, fromCurrency) => {
     return { amountUSD: null, exchangeRate: null, rateSource: 'none' }
   }
 
-  const upperCurrency = fromCurrency.toUpperCase().trim()
+  const upperCurrency = normalizeCurrencyCode(fromCurrency)
+  if (!upperCurrency) {
+    return { amountUSD: null, exchangeRate: null, rateSource: 'none' }
+  }
 
   // Short-circuit: already USD
   if (upperCurrency === 'USD') {
@@ -116,7 +134,17 @@ const convertToUSD = async (amount, fromCurrency) => {
 
   const { rates, source } = await getRates()
 
-  const rate = rates[upperCurrency]
+  // Frankfurter provides a limited currency set; fall back to our hardcoded
+  // rates for currencies it doesn't include (e.g. MAD).
+  let rate = rates?.[upperCurrency]
+  let effectiveSource = source
+
+  if (rate == null && FALLBACK_RATES[upperCurrency] != null) {
+    rate = FALLBACK_RATES[upperCurrency]
+    effectiveSource = 'fallback'
+    console.warn(`[CurrencyService] Live rates missing "${upperCurrency}" — using fallback rate`)
+  }
+
   if (rate == null) {
     console.warn(`[CurrencyService] Unknown currency "${upperCurrency}" — cannot convert`)
     return { amountUSD: null, exchangeRate: null, rateSource: 'unknown_currency' }
@@ -126,7 +154,7 @@ const convertToUSD = async (amount, fromCurrency) => {
   const amountUSD = parseFloat((amount / rate).toFixed(2))
   const exchangeRate = parseFloat((1 / rate).toFixed(6))
 
-  return { amountUSD, exchangeRate, rateSource: source }
+  return { amountUSD, exchangeRate, rateSource: effectiveSource }
 }
 
 /**
