@@ -15,6 +15,8 @@ const {
   acknowledgeAnomaly,
   getInvoiceAuditTrail,
   deleteInvoice,
+  confirmUpload,
+  cancelUpload,
   retryExtraction,
   getExchangeRates
 } = require('../controllers/invoiceController')
@@ -157,6 +159,20 @@ router.post('/:id/retry-extraction',
   blockSuperadminMutations,
   requireRole('accountant', 'admin'),
   retryExtraction
+)
+
+// Confirm upload after missing-fields warning (accountant, admin)
+router.post('/:id/confirm-upload',
+  blockSuperadminMutations,
+  requireRole('accountant', 'admin'),
+  confirmUpload
+)
+
+// Cancel upload after missing-fields warning (accountant, admin)
+router.post('/:id/cancel-upload',
+  blockSuperadminMutations,
+  requireRole('accountant', 'admin'),
+  cancelUpload
 )
 
 // Delete invoice (admin only)

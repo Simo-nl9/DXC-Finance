@@ -213,6 +213,18 @@ class ApiClient {
     })
   }
 
+  async confirmUpload(id) {
+    return this.request(`/api/invoices/${id}/confirm-upload`, {
+      method: 'POST',
+    })
+  }
+
+  async cancelUpload(id) {
+    return this.request(`/api/invoices/${id}/cancel-upload`, {
+      method: 'POST',
+    })
+  }
+
   async getExchangeRates() {
     return this.request('/api/invoices/exchange-rates')
   }

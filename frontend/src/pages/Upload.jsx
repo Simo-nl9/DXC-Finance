@@ -1,6 +1,5 @@
 import { useState, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useAuthContext } from '../hooks/useAuthContext'
 import api from '../services/api'
 import AnomalyBadge from '../components/AnomalyBadge'
 import {
@@ -13,7 +12,6 @@ import {
 } from '@heroicons/react/24/outline'
 
 const Upload = () => {
-  const { user } = useAuthContext()
   const navigate = useNavigate()
   const [file, setFile] = useState(null)
   const [dragActive, setDragActive] = useState(false)
@@ -21,6 +19,8 @@ const Upload = () => {
   const [uploadProgress, setUploadProgress] = useState(0)
   const [result, setResult] = useState(null)
   const [error, setError] = useState(null)
+  const [showMissingModal, setShowMissingModal] = useState(false)
+  const [notice, setNotice] = useState(null)
 
   const handleDrag = useCallback((e) => {
     e.preventDefault()
@@ -42,6 +42,7 @@ const Upload = () => {
       if (isValidFile(droppedFile)) {
         setFile(droppedFile)
         setError(null)
+        setNotice(null)
         setResult(null)
       }
     }
@@ -53,6 +54,7 @@ const Upload = () => {
       if (isValidFile(selectedFile)) {
         setFile(selectedFile)
         setError(null)
+        setNotice(null)
         setResult(null)
       }
     }
@@ -77,6 +79,7 @@ const Upload = () => {
     setUploading(true)
     setUploadProgress(0)
     setError(null)
+    setNotice(null)
 
     try {
       // Simulate progress (actual progress would require XMLHttpRequest)
@@ -95,6 +98,10 @@ const Upload = () => {
       clearInterval(progressInterval)
       setUploadProgress(100)
       setResult(data)
+
+      if (data?.needsConfirmation) {
+        setShowMissingModal(true)
+      }
     } catch (err) {
       setError(err.message || 'Upload failed')
     } finally {
@@ -107,6 +114,7 @@ const Upload = () => {
     setResult(null)
     setError(null)
     setUploadProgress(0)
+    setShowMissingModal(false)
   }
 
   const formatCurrency = (amount) => {
@@ -122,6 +130,20 @@ const Upload = () => {
     return new Date(dateStr).toLocaleDateString()
   }
 
+  const getDisplayValue = (key) => {
+    if (!result) return undefined
+    if (result.needsConfirmation) {
+      return result?.extraction?.data?.[key]
+    }
+    return result?.[key] ?? result?.extraction?.data?.[key]
+  }
+
+  const lineItems =
+    result?.extraction?.lineItems ||
+    result?.extraction?.raw?.lineItems ||
+    result?.extraction?.raw?.data?.lineItems ||
+    []
+
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
       <div className="mb-8">
@@ -132,6 +154,12 @@ const Upload = () => {
           Upload a PDF or image file to extract invoice data
         </p>
       </div>
+
+      {notice && (
+        <div className="mb-6 p-3 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg text-gray-700 dark:text-gray-300 text-sm">
+          {notice}
+        </div>
+      )}
 
       {/* Upload Area */}
       {!result && (
@@ -243,6 +271,76 @@ const Upload = () => {
       {/* Extraction Result */}
       {result && (
         <div className="space-y-6">
+          {/* Missing Fields Warning Modal */}
+          {showMissingModal && result?.needsConfirmation && (
+            <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+              <div className="bg-white dark:bg-gray-800 rounded-lg p-6 w-full max-w-md mx-4">
+                <h3 className="text-lg font-medium text-gray-900 dark:text-white mb-2">
+                  Some fields were not detected
+                </h3>
+                <p className="text-sm text-gray-600 dark:text-gray-400 mb-4">
+                  The following field{(result.missingFields?.length || 0) === 1 ? '' : 's'} could not be detected:
+                </p>
+                <ul className="mb-6 list-disc pl-5 text-sm text-gray-700 dark:text-gray-300">
+                  {(result.missingFields || []).map((f) => (
+                    <li key={f}>{f}</li>
+                  ))}
+                </ul>
+                <p className="text-sm text-gray-600 dark:text-gray-400 mb-6">
+                  Do you wish to proceed?
+                </p>
+
+                {error && (
+                  <div className="mb-4 flex items-center gap-2 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-red-700 dark:text-red-400 text-sm">
+                    <ExclamationTriangleIcon className="h-5 w-5 flex-shrink-0" />
+                    <span>{error}</span>
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2">
+                  <button
+                    onClick={async () => {
+                      setUploading(true)
+                      setError(null)
+                      try {
+                        await api.cancelUpload(result._id)
+                        handleClear()
+                        setNotice('Upload canceled.')
+                      } catch (err) {
+                        setError(err.message || 'Cancel failed')
+                      } finally {
+                        setUploading(false)
+                      }
+                    }}
+                    disabled={uploading}
+                    className="btn btn-danger"
+                  >
+                    Cancel Upload
+                  </button>
+                  <button
+                    onClick={async () => {
+                      setUploading(true)
+                      setError(null)
+                      try {
+                        const confirmed = await api.confirmUpload(result._id)
+                        setResult(confirmed)
+                        setShowMissingModal(false)
+                      } catch (err) {
+                        setError(err.message || 'Confirm failed')
+                      } finally {
+                        setUploading(false)
+                      }
+                    }}
+                    disabled={uploading}
+                    className="btn btn-primary"
+                  >
+                    Continue
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Success / Failure Header */}
           <div className="card">
             {result.status === 'extraction_failed' ? (
@@ -285,7 +383,7 @@ const Upload = () => {
                   Invoice Number
                 </dt>
                 <dd className="text-sm font-medium text-gray-900 dark:text-white">
-                  {result.invoiceNumber || result.extraction?.data?.invoiceNumber || '—'}
+                  {getDisplayValue('invoiceNumber') || '—'}
                 </dd>
               </div>
               <div>
@@ -293,7 +391,7 @@ const Upload = () => {
                   Supplier
                 </dt>
                 <dd className="text-sm font-medium text-gray-900 dark:text-white">
-                  {result.supplierName || result.extraction?.data?.supplierName || '—'}
+                  {getDisplayValue('supplierName') || '—'}
                 </dd>
               </div>
               <div>
@@ -301,7 +399,7 @@ const Upload = () => {
                   Invoice Date
                 </dt>
                 <dd className="text-sm font-medium text-gray-900 dark:text-white">
-                  {formatDate(result.dateIssued || result.extraction?.data?.dateIssued)}
+                  {formatDate(getDisplayValue('dateIssued'))}
                 </dd>
               </div>
               <div>
@@ -309,7 +407,7 @@ const Upload = () => {
                   Due Date
                 </dt>
                 <dd className="text-sm font-medium text-gray-900 dark:text-white">
-                  {formatDate(result.dueDate || result.extraction?.data?.dueDate)}
+                  {formatDate(getDisplayValue('dueDate'))}
                 </dd>
               </div>
               <div>
@@ -317,7 +415,7 @@ const Upload = () => {
                   Total Amount
                 </dt>
                 <dd className="text-lg font-semibold text-gray-900 dark:text-white">
-                  {formatCurrency(result.amountTotal ?? result.extraction?.data?.amountTotal)}
+                  {formatCurrency(getDisplayValue('amountTotal'))}
                 </dd>
               </div>
               <div>
@@ -325,13 +423,13 @@ const Upload = () => {
                   Currency
                 </dt>
                 <dd className="text-sm font-medium text-gray-900 dark:text-white">
-                  {result.currency || result.extraction?.data?.currency || 'USD'}
+                  {getDisplayValue('currency') || 'USD'}
                 </dd>
               </div>
             </dl>
 
             {/* Line Items */}
-            {(result.extraction?.lineItems || result.extraction?.raw?.lineItems || result.extraction?.raw?.data?.lineItems)?.length > 0 && (
+            {lineItems.length > 0 && (
               <div className="mt-6">
                 <h4 className="text-sm font-medium text-gray-900 dark:text-white mb-2">
                   Line Items
@@ -355,7 +453,7 @@ const Upload = () => {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-                      {(result.extraction?.lineItems || result.extraction?.raw?.lineItems || result.extraction?.raw?.data?.lineItems).map((item, idx) => (
+                      {lineItems.map((item, idx) => (
                         <tr key={idx}>
                           <td className="px-3 py-2 text-sm text-gray-900 dark:text-white">
                             {item.description || '—'}
@@ -440,6 +538,14 @@ const Upload = () => {
                       Retry Extraction
                     </>
                   )}
+                </button>
+              )}
+              {result?.needsConfirmation && (
+                <button
+                  onClick={() => setShowMissingModal(true)}
+                  className="btn btn-secondary"
+                >
+                  Review Missing Fields
                 </button>
               )}
               <button

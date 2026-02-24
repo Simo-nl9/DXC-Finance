@@ -8,6 +8,21 @@ const fs = require('fs')
 
 const UPLOAD_DIR = process.env.UPLOAD_DIR || 'uploads'
 
+const getMissingHeaderFields = (data) => {
+  const missing = []
+  const supplierName = typeof data?.supplierName === 'string' ? data.supplierName.trim() : ''
+  const invoiceNumber = typeof data?.invoiceNumber === 'string' ? data.invoiceNumber.trim() : ''
+  const dateIssued = data?.dateIssued
+  const amountTotal = data?.amountTotal
+
+  if (!invoiceNumber) missing.push('Invoice Number')
+  if (!supplierName) missing.push('Supplier')
+  if (!dateIssued) missing.push('Invoice Date')
+  if (amountTotal == null || Number.isNaN(Number(amountTotal))) missing.push('Amount')
+
+  return missing
+}
+
 // Helper to compute field changes
 const computeChanges = (oldObj, newObj, fields) => {
   const changes = []
@@ -87,8 +102,8 @@ const uploadInvoice = async (req, res) => {
     const extraction = await invoiceService.extractInvoiceData(req.file.path)
 
     // Check if extraction failed
-    const extractionFailed = extraction.error || extraction.method === 'error' || 
-      (!extraction.data?.supplierName && !extraction.data?.invoiceNumber && !extraction.data?.amountTotal)
+    // Treat extraction_failed as technical failure (AI service down / OCR / LLM not responding)
+    const extractionFailed = extraction?.method === 'error'
 
     if (extractionFailed) {
       // Mark as extraction_failed instead of extracted
@@ -118,8 +133,28 @@ const uploadInvoice = async (req, res) => {
       return res.status(201).json(invoice)
     }
 
-    // Merge extracted data
+    // Store extraction metadata even if fields are missing (so UI can review)
     const extractedData = extraction.data || {}
+    invoice.extraction = {
+      data: extractedData,
+      confidence: extraction.confidence || 0,
+      method: extraction.method || 'manual',
+      raw: extraction.raw
+    }
+
+    const missingFields = getMissingHeaderFields(extractedData)
+    if (missingFields.length > 0) {
+      // Keep invoice in uploaded status until user confirms.
+      invoice.extractionError = undefined
+      await invoice.save()
+
+      const payload = invoice.toObject()
+      payload.needsConfirmation = true
+      payload.missingFields = missingFields
+      return res.status(201).json(payload)
+    }
+
+    // Merge extracted data
     
     invoice.supplierName = extractedData.supplierName || 'Unknown Supplier'
     invoice.amountTotal = extractedData.amountTotal || 0
@@ -137,13 +172,7 @@ const uploadInvoice = async (req, res) => {
     invoice.exchangeRate = exchangeRate
     invoice.exchangeRateSource = rateSource
 
-    // Store extraction metadata
-    invoice.extraction = {
-      data: extractedData,
-      confidence: extraction.confidence || 0,
-      method: extraction.method || 'manual',
-      raw: extraction.raw
-    }
+    // invoice.extraction already set above
 
     // Run anomaly checks
     const anomalies = await invoiceService.runAnomalyChecks({
@@ -175,6 +204,165 @@ const uploadInvoice = async (req, res) => {
     res.status(201).json(invoice)
   } catch (error) {
     console.error('Upload error:', error)
+    res.status(500).json({ error: error.message })
+  }
+}
+
+// Confirm upload when key fields are missing (finalize extraction -> extracted)
+const confirmUpload = async (req, res) => {
+  try {
+    const { id } = req.params
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ error: 'Invalid invoice ID' })
+    }
+
+    const invoice = await Invoice.findById(id)
+    if (!invoice) {
+      return res.status(404).json({ error: 'Invoice not found' })
+    }
+
+    if (!canAccessInvoice(req.user, invoice)) {
+      return res.status(403).json({ error: 'Not authorized to access this invoice' })
+    }
+
+    if (invoice.status !== 'uploaded') {
+      return res.status(400).json({ error: 'Only uploaded invoices can be confirmed' })
+    }
+
+    // If extraction not present, run it now (best-effort)
+    let extraction = invoice.extraction
+    if (!extraction?.data || Object.keys(extraction.data || {}).length === 0) {
+      const absPath = invoice.filePath && !path.isAbsolute(invoice.filePath)
+        ? path.join(process.cwd(), invoice.filePath)
+        : invoice.filePath
+
+      if (!absPath || !fs.existsSync(absPath)) {
+        return res.status(400).json({ error: 'Invoice file not found on disk' })
+      }
+
+      const fresh = await invoiceService.extractInvoiceData(absPath)
+      if (fresh?.method === 'error') {
+        invoice.status = 'extraction_failed'
+        invoice.extractionError = fresh.error || 'Extraction failed'
+        invoice.extraction = {
+          data: fresh.data || {},
+          confidence: fresh.confidence || 0,
+          method: fresh.method || 'error',
+          raw: fresh.raw
+        }
+        await invoice.save()
+        return res.status(200).json(invoice)
+      }
+
+      invoice.extraction = {
+        data: fresh.data || {},
+        confidence: fresh.confidence || 0,
+        method: fresh.method || 'manual',
+        raw: fresh.raw
+      }
+      extraction = invoice.extraction
+    }
+
+    const extractedData = extraction.data || {}
+
+    invoice.supplierName = extractedData.supplierName || 'Unknown Supplier'
+    invoice.amountTotal = extractedData.amountTotal || 0
+    invoice.dateIssued = extractedData.dateIssued ? new Date(extractedData.dateIssued) : new Date()
+    invoice.invoiceNumber = extractedData.invoiceNumber
+    invoice.dueDate = extractedData.dueDate ? new Date(extractedData.dueDate) : undefined
+    invoice.currency = extractedData.currency || 'MAD'
+    invoice.contactInfo = extractedData.contactInfo
+
+    const { amountUSD, exchangeRate, rateSource } = await currencyService.convertToUSD(
+      invoice.amountTotal, invoice.currency
+    )
+    invoice.amountTotalUSD = amountUSD
+    invoice.exchangeRate = exchangeRate
+    invoice.exchangeRateSource = rateSource
+
+    const anomalies = await invoiceService.runAnomalyChecks({
+      supplierName: invoice.supplierName,
+      invoiceNumber: invoice.invoiceNumber,
+      dateIssued: invoice.dateIssued,
+      amountTotal: invoice.amountTotal,
+      confidence: extraction.confidence
+    }, invoice._id, invoice.organization)
+
+    invoice.anomalies = anomalies
+    invoice.status = 'extracted'
+    invoice.extractionError = undefined
+
+    await invoice.save()
+
+    await AuditLog.log({
+      entityType: 'invoice',
+      entityId: invoice._id,
+      action: 'status-change',
+      actor: req.user._id,
+      changes: [{ field: 'status', old: 'uploaded', new: 'extracted' }],
+      note: 'Upload confirmed with missing fields warning',
+      snapshot: { extraction: invoice.extraction, anomalies: invoice.anomalies },
+      ipAddress: req.ip,
+      userAgent: req.get('User-Agent')
+    })
+
+    return res.status(200).json(invoice)
+  } catch (error) {
+    res.status(500).json({ error: error.message })
+  }
+}
+
+// Cancel upload after missing-fields warning (delete invoice + file)
+const cancelUpload = async (req, res) => {
+  try {
+    const { id } = req.params
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ error: 'Invalid invoice ID' })
+    }
+
+    const invoice = await Invoice.findById(id)
+    if (!invoice) {
+      return res.status(404).json({ error: 'Invoice not found' })
+    }
+
+    if (!canAccessInvoice(req.user, invoice)) {
+      return res.status(403).json({ error: 'Not authorized to access this invoice' })
+    }
+
+    if (invoice.status !== 'uploaded') {
+      return res.status(400).json({ error: 'Only uploaded invoices can be canceled' })
+    }
+
+    // Accountants can only cancel their own uploads; admins can cancel any in-org
+    const createdById = invoice.createdBy?._id?.toString() || invoice.createdBy?.toString()
+    const actorId = req.user._id?.toString()
+    if (req.user.role === 'accountant' && createdById && actorId && createdById !== actorId) {
+      return res.status(403).json({ error: 'Not authorized to cancel this upload' })
+    }
+
+    if (invoice.filePath) {
+      const absPath = path.isAbsolute(invoice.filePath) ? invoice.filePath : path.join(process.cwd(), invoice.filePath)
+      if (fs.existsSync(absPath)) {
+        fs.unlinkSync(absPath)
+      }
+    }
+
+    await Invoice.findByIdAndDelete(id)
+
+    await AuditLog.log({
+      entityType: 'invoice',
+      entityId: id,
+      action: 'update',
+      actor: req.user._id,
+      note: 'Invoice upload canceled',
+      ipAddress: req.ip,
+      userAgent: req.get('User-Agent')
+    })
+
+    return res.status(200).json({ message: 'Upload canceled and invoice deleted' })
+  } catch (error) {
     res.status(500).json({ error: error.message })
   }
 }
@@ -833,6 +1021,8 @@ const retryExtraction = async (req, res) => {
       return res.status(404).json({ error: 'Invoice not found' })
     }
 
+    const oldStatus = invoice.status
+
     if (!['extraction_failed', 'uploaded'].includes(invoice.status)) {
       return res.status(400).json({ error: 'Can only retry extraction for failed or uploaded invoices' })
     }
@@ -849,8 +1039,8 @@ const retryExtraction = async (req, res) => {
     // Call AI service for extraction
     const extraction = await invoiceService.extractInvoiceData(absPath)
 
-    const extractionFailed = extraction.error || extraction.method === 'error' ||
-      (!extraction.data?.supplierName && !extraction.data?.invoiceNumber && !extraction.data?.amountTotal)
+    // extraction_failed should represent technical failure only
+    const extractionFailed = extraction?.method === 'error'
 
     if (extractionFailed) {
       invoice.extractionError = extraction.error || 'No data could be extracted from the invoice'
@@ -865,8 +1055,28 @@ const retryExtraction = async (req, res) => {
       return res.status(200).json(invoice)
     }
 
-    // Extraction succeeded — update invoice
+    // Store extraction metadata for review
     const extractedData = extraction.data || {}
+    invoice.extraction = {
+      data: extractedData,
+      confidence: extraction.confidence || 0,
+      method: extraction.method || 'manual',
+      raw: extraction.raw
+    }
+
+    const missingFields = getMissingHeaderFields(extractedData)
+    if (missingFields.length > 0) {
+      invoice.status = 'uploaded'
+      invoice.extractionError = undefined
+      await invoice.save()
+      const payload = invoice.toObject()
+      payload.needsConfirmation = true
+      payload.missingFields = missingFields
+      return res.status(200).json(payload)
+    }
+
+    // Extraction succeeded — update invoice
+    // extractedData already defined above
 
     invoice.supplierName = extractedData.supplierName || 'Unknown Supplier'
     invoice.amountTotal = extractedData.amountTotal || 0
@@ -912,7 +1122,7 @@ const retryExtraction = async (req, res) => {
       entityId: invoice._id,
       action: 'status-change',
       actor: req.user._id,
-      changes: [{ field: 'status', old: 'extraction_failed', new: 'extracted' }],
+      changes: [{ field: 'status', old: oldStatus, new: 'extracted' }],
       note: `Retry extraction succeeded with ${(extraction.confidence * 100).toFixed(0)}% confidence`,
       snapshot: { extraction: invoice.extraction, anomalies: invoice.anomalies },
       ipAddress: req.ip,
@@ -948,6 +1158,8 @@ module.exports = {
   acknowledgeAnomaly,
   getInvoiceAuditTrail,
   deleteInvoice,
+  confirmUpload,
+  cancelUpload,
   retryExtraction,
   getExchangeRates
 }
