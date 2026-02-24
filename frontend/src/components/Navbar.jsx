@@ -59,6 +59,10 @@ const Navbar = () => {
     return user?.role !== 'viewer' && user?.role !== 'superadmin'
   }
 
+  const canAccessStatistics = () => {
+    return ['accountant', 'admin'].includes(user?.role)
+  }
+
   // Get organization icon URL
   const getOrgIconUrl = () => {
     if (user?.organization?.iconPath) {
@@ -112,6 +116,14 @@ const Navbar = () => {
                     className="text-gray-700 dark:text-gray-300 hover:text-primary-600 dark:hover:text-primary-400 px-3 py-2 rounded-md text-sm font-medium"
                   >
                     Upload
+                  </Link>
+                )}
+                {canAccessStatistics() && (
+                  <Link
+                    to="/statistics"
+                    className="text-gray-700 dark:text-gray-300 hover:text-primary-600 dark:hover:text-primary-400 px-3 py-2 rounded-md text-sm font-medium"
+                  >
+                    Statistics
                   </Link>
                 )}
                 {canAccessUsersPage() && (

@@ -8,6 +8,33 @@ const fs = require('fs')
 
 const UPLOAD_DIR = process.env.UPLOAD_DIR || 'uploads'
 
+const parseCsvOrArray = (value) => {
+  if (!value) return []
+  const raw = Array.isArray(value) ? value : [value]
+  return raw
+    .flatMap(v => String(v).split(','))
+    .map(v => v.trim())
+    .filter(Boolean)
+}
+
+const isDateOnly = (value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
+
+const parseDateStart = (value) => {
+  if (!value) return null
+  const d = new Date(value)
+  return Number.isNaN(d.getTime()) ? null : d
+}
+
+const parseDateEndInclusive = (value) => {
+  if (!value) return null
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return null
+  if (isDateOnly(value)) {
+    d.setHours(23, 59, 59, 999)
+  }
+  return d
+}
+
 const getMissingHeaderFields = (data) => {
   const missing = []
   const supplierName = typeof data?.supplierName === 'string' ? data.supplierName.trim() : ''
@@ -448,6 +475,214 @@ const getInvoices = async (req, res) => {
       total,
       limit: limitInt,
       skip: skipInt
+    })
+  } catch (error) {
+    res.status(500).json({ error: error.message })
+  }
+}
+
+// List distinct supplier names for approved invoices (for stats filters)
+const getApprovedSuppliersForStats = async (req, res) => {
+  try {
+    const { q = '' } = req.query
+
+    // Only accountants/admins should call this; enforce org scoping
+    const match = {
+      organization: req.user.organization,
+      status: 'approved'
+    }
+
+    if (q && typeof q === 'string') {
+      match.supplierName = { $regex: q, $options: 'i' }
+    }
+
+    const suppliers = await Invoice.aggregate([
+      { $match: match },
+      { $group: { _id: '$supplierName' } },
+      { $project: { _id: 0, supplierName: '$_id' } },
+      { $sort: { supplierName: 1 } },
+      { $limit: 1000 }
+    ])
+
+    res.status(200).json({ suppliers })
+  } catch (error) {
+    res.status(500).json({ error: error.message })
+  }
+}
+
+// Approved-only statistics for visualisations page
+const getApprovedInvoiceStats = async (req, res) => {
+  try {
+    const { dateFrom, dateTo } = req.query
+    const suppliers = parseCsvOrArray(req.query.suppliers)
+
+    const dateFromParsed = parseDateStart(dateFrom)
+    const dateToParsed = parseDateEndInclusive(dateTo)
+
+    const baseMatch = {
+      organization: req.user.organization,
+      status: 'approved'
+    }
+
+    if (suppliers.length > 0) {
+      baseMatch.supplierName = { $in: suppliers }
+    }
+
+    const rangeMatch = { ...baseMatch }
+    if (dateFromParsed || dateToParsed) {
+      rangeMatch.dateIssued = {}
+      if (dateFromParsed) rangeMatch.dateIssued.$gte = dateFromParsed
+      if (dateToParsed) rangeMatch.dateIssued.$lte = dateToParsed
+    }
+
+    const now = new Date()
+    const todayStart = new Date(now)
+    todayStart.setHours(0, 0, 0, 0)
+    const todayEnd = new Date(now)
+    todayEnd.setHours(23, 59, 59, 999)
+    const todayMatch = {
+      ...baseMatch,
+      dateIssued: { $gte: todayStart, $lte: todayEnd }
+    }
+
+    const todayApprovalMatch = {
+      ...baseMatch,
+      'approvals.approvedAt': { $gte: todayStart, $lte: todayEnd }
+    }
+
+    const topSuppliersLimit = suppliers.length > 0 ? 1000 : 10
+
+    const amountUsdExpr = { $ifNull: ['$amountTotalUSD', '$amountTotal'] }
+
+    const [result] = await Invoice.aggregate([
+      { $match: baseMatch },
+      {
+        $facet: {
+          kpisInRange: [
+            { $match: rangeMatch },
+            {
+              $group: {
+                _id: null,
+                approvedTotal: { $sum: amountUsdExpr },
+                approvedCount: { $sum: 1 }
+              }
+            },
+            { $project: { _id: 0, approvedTotal: 1, approvedCount: 1 } }
+          ],
+          kpisToday: [
+            { $match: todayMatch },
+            {
+              $group: {
+                _id: null,
+                approvedTotalToday: { $sum: amountUsdExpr },
+                approvedCountToday: { $sum: 1 }
+              }
+            },
+            { $project: { _id: 0, approvedTotalToday: 1, approvedCountToday: 1 } }
+          ],
+          kpisApprovalToday: [
+            { $match: todayApprovalMatch },
+            {
+              $group: {
+                _id: null,
+                approvedTotalTodayByApprovalDate: { $sum: amountUsdExpr },
+                approvedCountTodayByApprovalDate: { $sum: 1 }
+              }
+            },
+            {
+              $project: {
+                _id: 0,
+                approvedTotalTodayByApprovalDate: 1,
+                approvedCountTodayByApprovalDate: 1
+              }
+            }
+          ],
+          monthly: [
+            { $match: rangeMatch },
+            {
+              $group: {
+                _id: {
+                  y: { $year: '$dateIssued' },
+                  m: { $month: '$dateIssued' }
+                },
+                totalAmount: { $sum: amountUsdExpr },
+                count: { $sum: 1 }
+              }
+            },
+            { $sort: { '_id.y': 1, '_id.m': 1 } },
+            {
+              $project: {
+                _id: 0,
+                month: {
+                  $dateToString: {
+                    format: '%Y-%m',
+                    date: {
+                      $dateFromParts: { year: '$_id.y', month: '$_id.m', day: 1 }
+                    }
+                  }
+                },
+                totalAmount: 1,
+                count: 1
+              }
+            }
+          ],
+          topSuppliers: [
+            { $match: rangeMatch },
+            {
+              $group: {
+                _id: '$supplierName',
+                totalAmount: { $sum: amountUsdExpr },
+                count: { $sum: 1 }
+              }
+            },
+            { $sort: { totalAmount: -1 } },
+            { $limit: topSuppliersLimit },
+            {
+              $project: {
+                _id: 0,
+                supplierName: '$_id',
+                totalAmount: 1,
+                count: 1
+              }
+            }
+          ],
+          currencySummary: [
+            { $match: rangeMatch },
+            { $group: { _id: '$currency', count: { $sum: 1 } } },
+            { $sort: { count: -1 } },
+            { $project: { _id: 0, currency: '$_id', count: 1 } }
+          ]
+        }
+      }
+    ])
+
+    const kpisInRange = (result?.kpisInRange && result.kpisInRange[0]) || { approvedTotal: 0, approvedCount: 0 }
+    const kpisToday = (result?.kpisToday && result.kpisToday[0]) || { approvedTotalToday: 0, approvedCountToday: 0 }
+    const kpisApprovalToday = (result?.kpisApprovalToday && result.kpisApprovalToday[0]) || {
+      approvedTotalTodayByApprovalDate: 0,
+      approvedCountTodayByApprovalDate: 0
+    }
+    const currencies = result?.currencySummary || []
+
+    res.status(200).json({
+      filters: {
+        dateFrom: dateFromParsed ? dateFromParsed.toISOString() : null,
+        dateTo: dateToParsed ? dateToParsed.toISOString() : null,
+        suppliers
+      },
+      totalsCurrency: 'USD',
+      kpis: {
+        ...kpisInRange,
+        ...kpisToday
+        ,
+        ...kpisApprovalToday
+      },
+      monthly: result?.monthly || [],
+      topSuppliers: result?.topSuppliers || [],
+      currencySummary: {
+        currencies,
+        multipleCurrencies: currencies.length > 1
+      }
     })
   } catch (error) {
     res.status(500).json({ error: error.message })
@@ -1149,6 +1384,8 @@ const getExchangeRates = async (req, res) => {
 module.exports = {
   uploadInvoice,
   getInvoices,
+  getApprovedSuppliersForStats,
+  getApprovedInvoiceStats,
   getInvoice,
   updateInvoice,
   approveInvoice,

@@ -6,6 +6,8 @@ const fs = require('fs')
 const {
   uploadInvoice,
   getInvoices,
+  getApprovedSuppliersForStats,
+  getApprovedInvoiceStats,
   getInvoice,
   updateInvoice,
   approveInvoice,
@@ -105,6 +107,10 @@ router.post('/upload',
 
 // List invoices (all authenticated users)
 router.get('/', getInvoices)
+
+// Statistics endpoints (accountant, admin) - approved invoices only
+router.get('/stats/suppliers', requireRole('accountant', 'admin'), getApprovedSuppliersForStats)
+router.get('/stats', requireRole('accountant', 'admin'), getApprovedInvoiceStats)
 
 // Get single invoice
 router.get('/:id', getInvoice)

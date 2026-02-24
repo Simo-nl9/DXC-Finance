@@ -233,6 +233,17 @@ class ApiClient {
     return this.request(`/api/invoices/${id}/audit`)
   }
 
+  // Invoice statistics (approved invoices only)
+  async getInvoiceStats(params = {}) {
+    const query = new URLSearchParams(params).toString()
+    return this.request(`/api/invoices/stats${query ? `?${query}` : ''}`)
+  }
+
+  async getInvoiceStatsSuppliers(params = {}) {
+    const query = new URLSearchParams(params).toString()
+    return this.request(`/api/invoices/stats/suppliers${query ? `?${query}` : ''}`)
+  }
+
   // Vendor endpoints
   async getVendors(params = {}) {
     const query = new URLSearchParams(params).toString()

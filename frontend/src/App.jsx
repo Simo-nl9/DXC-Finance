@@ -12,6 +12,7 @@ import Upload from './pages/Upload'
 import InvoiceDetail from './pages/InvoiceDetail'
 import Users from './pages/Users'
 import UserActivity from './pages/UserActivity'
+import Statistics from './pages/Statistics'
 
 // Loading spinner component
 const LoadingSpinner = () => (
@@ -140,6 +141,14 @@ function AppShell() {
             element={
               <ModifyRoute>
                 <Upload />
+              </ModifyRoute>
+            }
+          />
+          <Route
+            path="/statistics"
+            element={
+              <ModifyRoute>
+                <Statistics />
               </ModifyRoute>
             }
           />
