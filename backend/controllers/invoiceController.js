@@ -5,6 +5,7 @@ const currencyService = require('../services/currencyService')
 const mongoose = require('mongoose')
 const path = require('path')
 const fs = require('fs')
+const { parse: parseCsv } = require('csv-parse/sync')
 
 const UPLOAD_DIR = process.env.UPLOAD_DIR || 'uploads'
 
@@ -35,6 +36,51 @@ const parseDateEndInclusive = (value) => {
   return d
 }
 
+const parseDateMiddayIfDateOnly = (value) => {
+  if (!value) return null
+  const raw = String(value).trim()
+  if (!raw) return null
+  const d = new Date(raw)
+  if (Number.isNaN(d.getTime())) return null
+  if (isDateOnly(raw)) {
+    d.setHours(12, 0, 0, 0)
+  }
+  return d
+}
+
+const parseAmountNumber = (value) => {
+  if (value == null) return null
+  const raw = String(value).trim()
+  if (!raw) return null
+  const normalized = raw.replace(/\s/g, '').replace(/,/g, '')
+  const n = Number(normalized)
+  return Number.isFinite(n) ? n : null
+}
+
+const normalizeCsvRecord = (record) => {
+  const out = {}
+  for (const [k, v] of Object.entries(record || {})) {
+    const key = String(k || '').trim().toLowerCase()
+    if (!key) continue
+    out[key] = v
+  }
+  return out
+}
+
+const pickFirst = (obj, keys) => {
+  for (const k of keys) {
+    const val = obj?.[k]
+    if (val == null) continue
+    const s = typeof val === 'string' ? val.trim() : val
+    if (typeof s === 'string') {
+      if (s) return s
+    } else {
+      return s
+    }
+  }
+  return null
+}
+
 const getMissingHeaderFields = (data) => {
   const missing = []
   const supplierName = typeof data?.supplierName === 'string' ? data.supplierName.trim() : ''
@@ -48,6 +94,61 @@ const getMissingHeaderFields = (data) => {
   if (amountTotal == null || Number.isNaN(Number(amountTotal))) missing.push('Amount')
 
   return missing
+}
+
+const csvEscape = (value) => {
+  if (value == null) return ''
+  const s = String(value)
+  if (/[\r\n",]/.test(s)) {
+    return '"' + s.replace(/"/g, '""') + '"'
+  }
+  return s
+}
+
+const formatDateForCsv = (value) => {
+  if (!value) return ''
+  const d = value instanceof Date ? value : new Date(value)
+  if (Number.isNaN(d.getTime())) return ''
+  return d.toISOString()
+}
+
+const buildInvoiceFilterFromQuery = (req) => {
+  const {
+    status,
+    supplier,
+    dateFrom,
+    dateTo,
+    organizationId,
+  } = req.query || {}
+
+  const filter = {}
+
+  // Organization scoping
+  if (req.user.role === 'superadmin') {
+    if (organizationId) {
+      filter.organization = organizationId
+    }
+  } else {
+    filter.organization = req.user.organization
+  }
+
+  if (status) {
+    filter.status = status
+  }
+
+  if (supplier) {
+    filter.supplierName = { $regex: supplier, $options: 'i' }
+  }
+
+  const from = parseDateStart(dateFrom)
+  const to = parseDateEndInclusive(dateTo)
+  if (from || to) {
+    filter.dateIssued = {}
+    if (from) filter.dateIssued.$gte = from
+    if (to) filter.dateIssued.$lte = to
+  }
+
+  return filter
 }
 
 // Helper to compute field changes
@@ -1381,8 +1482,276 @@ const getExchangeRates = async (req, res) => {
   }
 }
 
+// Export invoices as CSV (organization-scoped)
+const exportInvoicesCsv = async (req, res) => {
+  try {
+    const filter = buildInvoiceFilterFromQuery(req)
+
+    // Basic filename
+    const isoDate = new Date().toISOString().slice(0, 10)
+    const filename = `invoices-export-${isoDate}.csv`
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`)
+    res.setHeader('Cache-Control', 'no-store')
+    // Allow frontend JS to read filename
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition')
+
+    const headers = [
+      'supplierName',
+      'invoiceNumber',
+      'dateIssued',
+      'dueDate',
+      'currency',
+      'amountTotal',
+      'amountTotalUSD',
+      'exchangeRate',
+      'exchangeRateSource',
+      'status',
+      'contactInfo',
+      'notes',
+      'approvedAt',
+      'postedAt',
+      'lockedAt',
+      'createdAt',
+      'updatedAt',
+    ]
+
+    res.write(headers.join(',') + '\n')
+
+    const projection = {
+      supplierName: 1,
+      invoiceNumber: 1,
+      dateIssued: 1,
+      dueDate: 1,
+      currency: 1,
+      amountTotal: 1,
+      amountTotalUSD: 1,
+      exchangeRate: 1,
+      exchangeRateSource: 1,
+      status: 1,
+      contactInfo: 1,
+      notes: 1,
+      approvals: 1,
+      postedAt: 1,
+      lockedAt: 1,
+      createdAt: 1,
+      updatedAt: 1,
+    }
+
+    const cursor = Invoice.find(filter, projection)
+      .sort({ dateIssued: -1, createdAt: -1 })
+      .lean()
+      .cursor()
+
+    for await (const inv of cursor) {
+      const row = [
+        csvEscape(inv.supplierName),
+        csvEscape(inv.invoiceNumber),
+        csvEscape(formatDateForCsv(inv.dateIssued)),
+        csvEscape(formatDateForCsv(inv.dueDate)),
+        csvEscape(inv.currency),
+        csvEscape(inv.amountTotal),
+        csvEscape(inv.amountTotalUSD),
+        csvEscape(inv.exchangeRate),
+        csvEscape(inv.exchangeRateSource),
+        csvEscape(inv.status),
+        csvEscape(inv.contactInfo),
+        csvEscape(inv.notes),
+        csvEscape(formatDateForCsv(inv.approvals?.approvedAt)),
+        csvEscape(formatDateForCsv(inv.postedAt)),
+        csvEscape(formatDateForCsv(inv.lockedAt)),
+        csvEscape(formatDateForCsv(inv.createdAt)),
+        csvEscape(formatDateForCsv(inv.updatedAt)),
+      ]
+      res.write(row.join(',') + '\n')
+    }
+
+    res.end()
+  } catch (error) {
+    console.error('CSV export error:', error)
+    res.status(500).json({ error: error.message })
+  }
+}
+
+// Import invoices from CSV (admin only)
+// CSV columns (case-insensitive):
+// - supplierName, invoiceNumber, dateIssued, dueDate, currency, amountTotal, contactInfo, notes, status, approvedAt
+const importInvoicesFromCsv = async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: 'No CSV file uploaded' })
+    }
+
+    if (!req.user?.organization) {
+      return res.status(400).json({ error: 'User must belong to an organization to import invoices' })
+    }
+
+    const organizationId = req.user.organization
+
+    const relPath = path.relative(process.cwd(), req.file.path).split(path.sep).join('/')
+    const csvText = fs.readFileSync(req.file.path, 'utf8')
+
+    let records
+    try {
+      records = parseCsv(csvText, {
+        columns: true,
+        skip_empty_lines: true,
+        trim: true,
+        bom: true
+      })
+    } catch (e) {
+      return res.status(400).json({ error: 'Invalid CSV format: ' + (e.message || 'parse error') })
+    }
+
+    const maxRows = Math.max(parseInt(process.env.CSV_IMPORT_MAX_ROWS || '5000', 10) || 5000, 1)
+    if (records.length > maxRows) {
+      return res.status(400).json({ error: `CSV has ${records.length} rows; maximum allowed is ${maxRows}` })
+    }
+
+    const errors = []
+    const docs = []
+
+    for (let i = 0; i < records.length; i++) {
+      const rowNumber = i + 2 // header is row 1
+      const rec = normalizeCsvRecord(records[i])
+
+      const supplierName = pickFirst(rec, ['suppliername', 'supplier', 'vendor', 'vendorname'])
+      const invoiceNumber = pickFirst(rec, ['invoicenumber', 'invoice_no', 'invoice#', 'invoice'])
+      const dateIssuedRaw = pickFirst(rec, ['dateissued', 'invoicedate', 'issuedate', 'date'])
+      const dueDateRaw = pickFirst(rec, ['duedate', 'due'])
+      const currency = (pickFirst(rec, ['currency']) || 'MAD').toString().trim().toUpperCase()
+      const amountRaw = pickFirst(rec, ['amounttotal', 'amount', 'total', 'totalamount'])
+      const contactInfo = pickFirst(rec, ['contactinfo', 'contact'])
+      const notes = pickFirst(rec, ['notes', 'note', 'memo'])
+      const statusRaw = pickFirst(rec, ['status'])
+      const approvedAtRaw = pickFirst(rec, ['approvedat', 'approved_at'])
+
+      const amountTotal = parseAmountNumber(amountRaw)
+      const dateIssued = parseDateMiddayIfDateOnly(dateIssuedRaw)
+      const dueDate = parseDateMiddayIfDateOnly(dueDateRaw)
+      const approvedAt = parseDateMiddayIfDateOnly(approvedAtRaw) || new Date()
+
+      if (!supplierName) {
+        errors.push({ row: rowNumber, error: 'Missing supplierName' })
+        continue
+      }
+      if (amountTotal == null) {
+        errors.push({ row: rowNumber, error: 'Missing/invalid amountTotal' })
+        continue
+      }
+      if (!dateIssued) {
+        errors.push({ row: rowNumber, error: 'Missing/invalid dateIssued' })
+        continue
+      }
+
+      const statusAllowed = ['approved', 'posted', 'locked', 'extracted', 'rejected', 'uploaded', 'extraction_failed']
+      const statusNormalized = String(statusRaw || '').trim().toLowerCase()
+      const status = statusAllowed.includes(statusNormalized)
+        ? statusNormalized
+        : 'approved'
+
+      docs.push({
+        supplierName,
+        invoiceNumber: invoiceNumber || undefined,
+        dateIssued,
+        dueDate: dueDate || undefined,
+        currency: currency || 'MAD',
+        amountTotal,
+        contactInfo: contactInfo || undefined,
+        notes: notes || 'Imported from CSV',
+        status,
+        filePath: relPath,
+        originalFilename: req.file.originalname,
+        approvals: (['approved', 'posted', 'locked'].includes(status))
+          ? { approvedBy: req.user._id, approvedAt }
+          : {},
+        postedAt: status === 'posted' ? approvedAt : undefined,
+        lockedAt: status === 'locked' ? approvedAt : undefined,
+        rejectedBy: status === 'rejected' ? req.user._id : undefined,
+        rejectedAt: status === 'rejected' ? approvedAt : undefined,
+        createdBy: req.user._id,
+        organization: organizationId
+      })
+    }
+
+    // Compute USD conversion for docs (sequential to keep it simple + stable)
+    for (const doc of docs) {
+      const { amountUSD, exchangeRate, rateSource } = await currencyService.convertToUSD(
+        doc.amountTotal,
+        doc.currency
+      )
+      doc.amountTotalUSD = amountUSD
+      doc.exchangeRate = exchangeRate
+      doc.exchangeRateSource = rateSource
+    }
+
+    const BATCH = 500
+    let insertedCount = 0
+    const insertedIds = []
+
+    for (let i = 0; i < docs.length; i += BATCH) {
+      const batch = docs.slice(i, i + BATCH)
+      try {
+        const inserted = await Invoice.insertMany(batch, { ordered: false })
+        insertedCount += inserted.length
+        for (const inv of inserted) insertedIds.push(inv._id)
+      } catch (e) {
+        const inserted = e?.insertedDocs || []
+        insertedCount += inserted.length
+        for (const inv of inserted) insertedIds.push(inv._id)
+
+        const writeErrors = e?.writeErrors
+        if (Array.isArray(writeErrors)) {
+          for (const we of writeErrors) {
+            const idx = typeof we?.index === 'number' ? we.index : null
+            const row = idx == null ? null : (i + idx + 2)
+            errors.push({ row, error: we?.errmsg || we?.message || 'Insert error' })
+          }
+        } else {
+          errors.push({ row: null, error: e?.message || 'Insert error' })
+        }
+      }
+    }
+
+    // Create audit log entries for inserted invoices (cap to avoid huge audit floods)
+    const auditCap = Math.max(parseInt(process.env.CSV_IMPORT_AUDIT_CAP || '200', 10) || 200, 0)
+    const toAudit = insertedIds.slice(0, auditCap)
+    for (const invoiceId of toAudit) {
+      await AuditLog.log({
+        entityType: 'invoice',
+        entityId: invoiceId,
+        action: 'create',
+        actor: req.user._id,
+        note: `Imported from CSV: ${req.file.originalname}`,
+        ipAddress: req.ip,
+        userAgent: req.get('User-Agent'),
+        organization: organizationId
+      })
+    }
+
+    if (insertedIds.length > auditCap) {
+      console.warn(`[CSV Import] Skipped audit logs for ${insertedIds.length - auditCap} invoices (cap=${auditCap})`)
+    }
+
+    return res.status(200).json({
+      insertedCount,
+      attemptedCount: docs.length,
+      invalidRowCount: records.length - docs.length,
+      errorCount: errors.length,
+      errors: errors.slice(0, 50),
+      filePath: relPath
+    })
+  } catch (error) {
+    console.error('CSV import error:', error)
+    res.status(500).json({ error: error.message })
+  }
+}
+
 module.exports = {
   uploadInvoice,
+  importInvoicesFromCsv,
+  exportInvoicesCsv,
   getInvoices,
   getApprovedSuppliersForStats,
   getApprovedInvoiceStats,

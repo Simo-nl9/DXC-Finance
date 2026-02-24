@@ -1,0 +1,13 @@
+supplierName,invoiceNumber,dateIssued,dueDate,currency,amountTotal,contactInfo,notes,status,approvedAt
+Atlas Trading,AT-2024-0001,2024-01-12,2024-02-11,USD,1250.50,ap@atlas-trading.com,Imported historical invoice,approved,2024-01-15
+ACME Supplies,ACME-INV-7781,2024-02-03,2024-03-04,EUR,2890.00,billing@acme.example,Office supplies batch,approved,2024-02-05
+Cedar Office,,2023-11-20,2023-12-20,MAD,9800.00,finance@cedar-office.example,No invoice number provided,approved,2023-11-22
+BlueWave Services,BW-556,2023-09-01,2023-10-01,GBP,450.75,accounts@bluewave.example,Monthly services,approved,2023-09-03
+NorthStar Distribution,NSD-2023-0199,2023-06-14,2023-07-14,USD,15200.00,ar@northstar.example,Large equipment order,approved,2023-06-16
+Sahara Logistics,SL-00077,2022-12-02,2023-01-01,USD,3200.00,sl@sahara-logistics.example,Freight charges,approved,2022-12-05
+Omega Parts,OP-2022-310,2022-08-18,2022-09-17,USD,775.10,sales@omegaparts.example,Parts replacement,approved,2022-08-20
+Medina Stationery,MS-1009,2021-04-05,2021-05-05,MAD,2100.00,contact@medina-stationery.example,Stationery restock,approved,2021-04-06
+Riverside Wholesale,RW-2021-0042,2021-01-22,2021-02-21,EUR,640.00,ar@riverside.example,Wholesale order,approved,2021-01-25
+NovaTech,NT-INV-9001,2020-10-10,2020-11-09,USD,3999.99,billing@novatech.example,IT hardware,approved,2020-10-12
+GreenLeaf Products,GL-2020-070,2020-05-19,2020-06-18,USD,110.00,hello@greenleaf.example,Consumables,approved,2020-05-20
+Apex Manufacturing,APX-2019-033,2019-03-07,2019-04-06,MAD,14500.00,ap@apex.example,Manufacturing materials,approved,2019-03-10

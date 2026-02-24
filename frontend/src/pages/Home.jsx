@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { useAuthContext } from '../hooks/useAuthContext'
 import InvoiceCard from '../components/InvoiceCard'
 import api from '../services/api'
+import RoleGuard from '../components/RoleGuard'
 import {
   MagnifyingGlassIcon,
   FunnelIcon,
@@ -24,12 +25,39 @@ const Home = () => {
   const [invoices, setInvoices] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [exporting, setExporting] = useState(false)
   const [filters, setFilters] = useState({
     status: '',
     supplier: '',
     dateFrom: '',
     dateTo: '',
   })
+
+  const exportCsv = async () => {
+    setError(null)
+    setExporting(true)
+    try {
+      const params = {}
+      if (filters.status) params.status = filters.status
+      if (filters.supplier) params.supplier = filters.supplier
+      if (filters.dateFrom) params.dateFrom = filters.dateFrom
+      if (filters.dateTo) params.dateTo = filters.dateTo
+
+      const { blob, filename } = await api.exportInvoicesCsv(params)
+      const url = window.URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = filename
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      window.URL.revokeObjectURL(url)
+    } catch (err) {
+      setError(err.message || 'Export failed')
+    } finally {
+      setExporting(false)
+    }
+  }
 
   const fetchInvoices = async () => {
     setLoading(true)
@@ -206,6 +234,15 @@ const Home = () => {
           <button onClick={clearFilters} className="btn btn-secondary text-sm">
             Clear
           </button>
+          <RoleGuard allowedRoles="admin">
+            <button
+              onClick={exportCsv}
+              disabled={exporting}
+              className="btn btn-secondary text-sm"
+            >
+              {exporting ? 'Exporting...' : 'Export CSV'}
+            </button>
+          </RoleGuard>
           <button onClick={fetchInvoices} className="btn btn-primary text-sm">
             <ArrowPathIcon className="h-4 w-4 mr-1" />
             Refresh

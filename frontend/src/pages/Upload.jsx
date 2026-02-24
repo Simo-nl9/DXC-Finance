@@ -1,7 +1,8 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import api from '../services/api'
 import AnomalyBadge from '../components/AnomalyBadge'
+import RoleGuard from '../components/RoleGuard'
 import {
   CloudArrowUpIcon,
   DocumentTextIcon,
@@ -21,6 +22,11 @@ const Upload = () => {
   const [error, setError] = useState(null)
   const [showMissingModal, setShowMissingModal] = useState(false)
   const [notice, setNotice] = useState(null)
+
+  const csvInputRef = useRef(null)
+  const [csvUploading, setCsvUploading] = useState(false)
+  const [csvSummary, setCsvSummary] = useState(null)
+  const [csvError, setCsvError] = useState(null)
 
   const handleDrag = useCallback((e) => {
     e.preventDefault()
@@ -71,6 +77,49 @@ const Upload = () => {
       return false
     }
     return true
+  }
+
+  const isValidCsv = (csvFile) => {
+    const name = csvFile?.name || ''
+    if (!name.toLowerCase().endsWith('.csv')) {
+      setCsvError('Invalid file type. Please upload a CSV file.')
+      return false
+    }
+    if (csvFile.size > 10 * 1024 * 1024) {
+      setCsvError('CSV file size exceeds 10MB limit.')
+      return false
+    }
+    return true
+  }
+
+  const handleCsvPick = () => {
+    setCsvError(null)
+    csvInputRef.current?.click()
+  }
+
+  const handleCsvChange = async (e) => {
+    const selected = e.target.files?.[0]
+    // allow re-selecting the same file
+    e.target.value = ''
+
+    if (!selected) return
+
+    setCsvSummary(null)
+    setCsvError(null)
+    setNotice(null)
+
+    if (!isValidCsv(selected)) return
+
+    setCsvUploading(true)
+    try {
+      const res = await api.importInvoicesCsv(selected)
+      setCsvSummary(res)
+      setNotice(`CSV import completed: ${res.insertedCount} inserted (attempted ${res.attemptedCount}).`)
+    } catch (err) {
+      setCsvError(err.message || 'CSV import failed')
+    } finally {
+      setCsvUploading(false)
+    }
   }
 
   const handleUpload = async () => {
@@ -161,6 +210,38 @@ const Upload = () => {
         </div>
       )}
 
+      {csvError && (
+        <div className="mb-6 flex items-center gap-2 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-red-700 dark:text-red-400 text-sm">
+          <ExclamationTriangleIcon className="h-5 w-5 flex-shrink-0" />
+          <span>{csvError}</span>
+        </div>
+      )}
+
+      {csvSummary && (
+        <div className="mb-6 p-3 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg text-gray-700 dark:text-gray-300 text-sm">
+          <div className="font-medium">
+            Imported {csvSummary.insertedCount} invoices (attempted {csvSummary.attemptedCount})
+          </div>
+          {csvSummary.invalidRowCount > 0 && (
+            <div className="mt-1">
+              Skipped {csvSummary.invalidRowCount} invalid row{csvSummary.invalidRowCount === 1 ? '' : 's'}.
+            </div>
+          )}
+          {csvSummary.errorCount > 0 && (
+            <div className="mt-2">
+              <div className="font-medium">Some rows failed:</div>
+              <ul className="mt-1 list-disc pl-5">
+                {(csvSummary.errors || []).slice(0, 5).map((er, idx) => (
+                  <li key={idx}>
+                    {er.row ? `Row ${er.row}: ` : ''}{er.error}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Upload Area */}
       {!result && (
         <div className="card mb-6">
@@ -246,7 +327,30 @@ const Upload = () => {
           )}
 
           {/* Upload Button */}
-          <div className="mt-6 flex justify-end">
+          <div className="mt-6 flex justify-end gap-2">
+            <RoleGuard allowedRoles="admin">
+              <input
+                ref={csvInputRef}
+                type="file"
+                accept=".csv,text/csv"
+                onChange={handleCsvChange}
+                className="hidden"
+              />
+              <button
+                onClick={handleCsvPick}
+                disabled={uploading || csvUploading}
+                className="btn btn-secondary"
+              >
+                {csvUploading ? (
+                  <>
+                    <ArrowPathIcon className="h-4 w-4 mr-2 animate-spin" />
+                    Importing...
+                  </>
+                ) : (
+                  'Upload from CSV'
+                )}
+              </button>
+            </RoleGuard>
             <button
               onClick={handleUpload}
               disabled={!file || uploading}

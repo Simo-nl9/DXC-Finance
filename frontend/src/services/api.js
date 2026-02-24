@@ -54,6 +54,36 @@ class ApiClient {
     return data
   }
 
+  async download(endpoint, params = {}) {
+    const query = new URLSearchParams(params).toString()
+    const url = `${this.baseUrl}${endpoint}${query ? `?${query}` : ''}`
+    const token = this.getToken()
+
+    const headers = {}
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`
+    }
+
+    const response = await fetch(url, { headers })
+    if (!response.ok) {
+      const data = await response.json().catch(() => null)
+      if (response.status === 401 && this.onUnauthorized) {
+        this.onUnauthorized()
+      }
+      const error = new Error(data?.error || 'Request failed')
+      error.status = response.status
+      error.data = data
+      throw error
+    }
+
+    const blob = await response.blob()
+    const cd = response.headers.get('Content-Disposition') || ''
+    const match = /filename="?([^";]+)"?/i.exec(cd)
+    const filename = match?.[1] || 'export.csv'
+
+    return { blob, filename }
+  }
+
   // Auth endpoints
   async login(email, password) {
     return this.request('/api/auth/login', {
@@ -151,6 +181,20 @@ class ApiClient {
       method: 'POST',
       body: formData,
     })
+  }
+
+  async importInvoicesCsv(file) {
+    const formData = new FormData()
+    formData.append('file', file)
+
+    return this.request('/api/invoices/import-csv', {
+      method: 'POST',
+      body: formData,
+    })
+  }
+
+  async exportInvoicesCsv(params = {}) {
+    return this.download('/api/invoices/export-csv', params)
   }
 
   async getInvoices(params = {}) {
