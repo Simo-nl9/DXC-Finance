@@ -87,7 +87,9 @@ const Upload = () => {
       }, 200)
       const data = await api.uploadInvoice(file)
       clearInterval(interval); setUploadProgress(100); setResult(data)
-      if (data?.needsConfirmation) setShowMissingModal(true)
+      if (data?._id) {
+  navigate(`/review/${data._id}`)
+}
     } catch (err) { setError(err.message || 'Upload failed') }
     finally { setUploading(false) }
   }

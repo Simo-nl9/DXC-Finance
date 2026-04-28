@@ -10,6 +10,7 @@ import Login from './pages/Login'
 import Signup from './pages/Signup'
 import Upload from './pages/Upload'
 import InvoiceDetail from './pages/InvoiceDetail'
+import InvoiceReview from './components/InvoiceReview'
 
 
 // Loading spinner component
@@ -147,6 +148,14 @@ function AppShell() {
             element={
               <ProtectedRoute>
                 <InvoiceDetail />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/review/:id"
+            element={
+              <ProtectedRoute>
+                <InvoiceReview />
               </ProtectedRoute>
             }
           />
