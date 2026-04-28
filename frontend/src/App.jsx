@@ -2,7 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-route
 import { useAuthContext } from './hooks/useAuthContext'
 
 // Layout
-import Navbar from './components/navbar'
+import Navbar from './components/Navbar'
 
 // Pages
 import Home from './pages/Home'
@@ -10,9 +10,7 @@ import Login from './pages/Login'
 import Signup from './pages/Signup'
 import Upload from './pages/Upload'
 import InvoiceDetail from './pages/InvoiceDetail'
-import Users from './pages/Users'
-import UserActivity from './pages/UserActivity'
-import Statistics from './pages/Statistics'
+
 
 // Loading spinner component
 const LoadingSpinner = () => (
@@ -145,14 +143,6 @@ function AppShell() {
             }
           />
           <Route
-            path="/statistics"
-            element={
-              <ModifyRoute>
-                <Statistics />
-              </ModifyRoute>
-            }
-          />
-          <Route
             path="/invoices/:id"
             element={
               <ProtectedRoute>
@@ -160,25 +150,6 @@ function AppShell() {
               </ProtectedRoute>
             }
           />
-
-          {/* Admin-only routes */}
-          <Route
-            path="/users"
-            element={
-              <AdminRoute>
-                <Users />
-              </AdminRoute>
-            }
-          />
-          <Route
-            path="/users/:id/activity"
-            element={
-              <AdminRoute>
-                <UserActivity />
-              </AdminRoute>
-            }
-          />
-
           {/* Catch all - redirect to home */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

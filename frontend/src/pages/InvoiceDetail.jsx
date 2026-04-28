@@ -4,7 +4,6 @@ import { useAuthContext } from '../hooks/useAuthContext'
 import api from '../services/api'
 import AnomalyBadge from '../components/AnomalyBadge'
 import RoleGuard from '../components/RoleGuard'
-import { StatusBadge } from '../components/InvoiceCard'
 import {
   ArrowLeftIcon,
   ArrowPathIcon,
@@ -13,21 +12,35 @@ import {
   PencilIcon,
   DocumentTextIcon,
   ClockIcon,
-  UserIcon,
   ExclamationTriangleIcon,
   LockClosedIcon,
   CheckCircleIcon,
   XCircleIcon,
 } from '@heroicons/react/24/outline'
 
+// Reuse status config and badge from Home (or redefine)
 const statusConfig = {
-  uploaded: { color: 'gray', label: 'Uploaded' },
-  extraction_failed: { color: 'orange', label: 'Extraction Failed' },
-  extracted: { color: 'blue', label: 'Extracted' },
-  approved: { color: 'green', label: 'Approved' },
-  posted: { color: 'purple', label: 'Posted' },
-  locked: { color: 'gray', label: 'Locked' },
-  rejected: { color: 'red', label: 'Rejected' },
+  uploaded:          { bg: 'rgba(107,114,128,.1)',  text: '#6b7280', border: 'rgba(107,114,128,.25)', label: 'Uploaded' },
+  extraction_failed: { bg: 'rgba(234,88,12,.1)',    text: '#ea580c', border: 'rgba(234,88,12,.25)',   label: 'Extraction Failed' },
+  extracted:         { bg: 'rgba(115,150,223,.12)', text: '#4a6bb5', border: 'rgba(115,150,223,.3)',  label: 'Extracted' },
+  approved:          { bg: 'rgba(22,163,74,.1)',    text: '#16a34a', border: 'rgba(22,163,74,.25)',   label: 'Approved' },
+  posted:            { bg: 'rgba(124,58,237,.1)',   text: '#7c3aed', border: 'rgba(124,58,237,.25)',  label: 'Posted' },
+  locked:            { bg: 'rgba(107,114,128,.08)', text: '#9ca3af', border: 'rgba(107,114,128,.2)',  label: 'Locked' },
+  rejected:          { bg: 'rgba(220,38,38,.1)',    text: '#dc2626', border: 'rgba(220,38,38,.25)',   label: 'Rejected' },
+}
+
+const StatusBadge = ({ status }) => {
+  const cfg = statusConfig[status] || statusConfig.uploaded
+  return (
+    <span style={{
+      display: 'inline-flex', alignItems: 'center', gap: 5,
+      padding: '3px 10px', borderRadius: 20, fontSize: 11, fontWeight: 600,
+      background: cfg.bg, color: cfg.text, border: `1px solid ${cfg.border}`,
+      letterSpacing: '0.03em', whiteSpace: 'nowrap',
+    }}>
+      {cfg.label}
+    </span>
+  )
 }
 
 const InvoiceDetail = () => {
@@ -62,8 +75,6 @@ const InvoiceDetail = () => {
       setError(err.message)
     }
   }
-
-  
 
   const fetchAuditTrail = async () => {
     try {
@@ -150,6 +161,19 @@ const InvoiceDetail = () => {
     }
   }
 
+  const handleRetryExtraction = async () => {
+    setActionLoading('retry')
+    setError(null)
+    try {
+      const retried = await api.retryExtraction(invoice._id)
+      setInvoice(retried)
+    } catch (err) {
+      setError(err.message || 'Retry extraction failed')
+    } finally {
+      setActionLoading(null)
+    }
+  }
+
   const formatCurrency = (amount) => {
     if (amount == null) return '—'
     return new Intl.NumberFormat('en-US', {
@@ -193,644 +217,379 @@ const InvoiceDetail = () => {
     return invoice?.anomalies?.some((a) => !a.acknowledgedBy)
   }
 
+  // ----- Styles (matching Home.jsx) -----
+  const cardStyle = {
+    background: 'rgba(252,249,245,0.82)',
+    backdropFilter: 'blur(24px)',
+    WebkitBackdropFilter: 'blur(24px)',
+    border: '1px solid rgba(255,255,255,0.75)',
+    borderRadius: 20,
+    boxShadow: '0 2px 4px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.06), 0 24px 64px rgba(0,0,0,.07)',
+  }
+
+  const inputStyle = {
+    width: '100%', padding: '10px 13px', borderRadius: 10, fontSize: 13,
+    border: '1.5px solid rgba(0,0,0,.1)', background: 'rgba(255,255,255,.7)',
+    color: '#1a1f36', outline: 'none', boxSizing: 'border-box',
+    fontFamily: "'Inter', sans-serif",
+  }
+
+  const labelStyle = {
+    display: 'block', fontSize: 11, fontWeight: 600, color: '#6b7280',
+    textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 5,
+  }
+
   if (loading) {
     return (
-      <div className="flex justify-center py-12">
-        <ArrowPathIcon className="h-8 w-8 text-gray-400 animate-spin" />
+      <div style={{ minHeight: '100vh', background: '#f5f0eb', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <ArrowPathIcon className="spin" style={{ width: 26, height: 26, color: '#9ca3af' }} />
       </div>
     )
   }
 
   if (error && !invoice) {
     return (
-      <div className="max-w-4xl mx-auto px-4 py-8">
-        <div className="p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-red-700 dark:text-red-400">
+      <div style={{ minHeight: '100vh', background: '#f5f0eb', padding: '36px 24px' }}>
+        <div style={{ maxWidth: 1080, margin: '0 auto', ...cardStyle, padding: 20, color: '#dc2626' }}>
           {error}
         </div>
       </div>
     )
   }
 
-  const status = statusConfig[invoice?.status] || statusConfig.uploaded
-
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      {/* Header */}
-      <div className="mb-6 flex items-center justify-between">
-        <div className="flex items-center gap-4">
-          <button
-            onClick={() => navigate('/')}
-            className="p-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
-          >
-            <ArrowLeftIcon className="h-5 w-5" />
-          </button>
-          <div className="flex items-center gap-3">
-            {/* Organization icon */}
-            {invoice?.organization ? (
-              invoice.organization.iconPath ? (
-                <img src={`/${invoice.organization.iconPath}`} alt={invoice.organization.name} className="h-10 w-10 rounded-full object-cover" />
-              ) : (
-                <div className="h-10 w-10 rounded-full bg-gray-100 dark:bg-gray-700 flex items-center justify-center">
-                  <DocumentTextIcon className="h-6 w-6 text-gray-600 dark:text-gray-300" />
-                </div>
-              )
-            ) : null}
+    <>
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Barlow:wght@400;600;700;800&family=Inter:wght@400;500&display=swap');
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .spin { animation: spin 1s linear infinite; }
+        .btn-primary {
+          display: inline-flex; align-items: center; gap: 7px;
+          padding: 10px 20px; border-radius: 10px; border: none; cursor: pointer;
+          font-family: 'Barlow', sans-serif; font-weight: 700; font-size: 13px;
+          text-transform: uppercase; letter-spacing: .04em;
+          background: linear-gradient(135deg, #7396DF, #e8826a); color: #fff;
+          box-shadow: 0 4px 14px rgba(115,150,223,.3);
+          transition: all .2s; text-decoration: none;
+        }
+        .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 8px 20px rgba(115,150,223,.4); }
+        .btn-primary:disabled { opacity: 0.5; transform: none; cursor: not-allowed; }
+        .btn-secondary {
+          display: inline-flex; align-items: center; gap: 7px;
+          padding: 9px 18px; border-radius: 10px; cursor: pointer;
+          font-family: 'Inter', sans-serif; font-weight: 500; font-size: 13px;
+          background: rgba(255,255,255,.7); border: 1.5px solid rgba(0,0,0,.1); color: #6b7280;
+          transition: all .15s;
+        }
+        .btn-secondary:hover { background: rgba(255,255,255,.95); border-color: rgba(0,0,0,.18); color: #374151; }
+        .btn-danger {
+          display: inline-flex; align-items: center; gap: 7px;
+          padding: 9px 18px; border-radius: 10px; cursor: pointer;
+          font-family: 'Inter', sans-serif; font-weight: 500; font-size: 13px;
+          background: rgba(220,38,38,.1); border: 1.5px solid rgba(220,38,38,.3); color: #dc2626;
+          transition: all .15s;
+        }
+        .btn-danger:hover { background: rgba(220,38,38,.2); border-color: rgba(220,38,38,.5); }
+        .btn-success {
+          display: inline-flex; align-items: center; gap: 7px;
+          padding: 9px 18px; border-radius: 10px; cursor: pointer;
+          font-family: 'Inter', sans-serif; font-weight: 500; font-size: 13px;
+          background: rgba(22,163,74,.1); border: 1.5px solid rgba(22,163,74,.3); color: #16a34a;
+          transition: all .15s;
+        }
+        .btn-success:hover { background: rgba(22,163,74,.2); border-color: rgba(22,163,74,.5); }
+      `}</style>
 
-            <div>
-              <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
-                Invoice #{invoice?.invoiceNumber || invoice?.extraction?.data?.invoiceNumber || 'N/A'}
-              </h1>
-              <div className="flex items-center gap-2 mt-1">
-                <StatusBadge status={invoice?.status} />
-                {hasUnacknowledgedAnomalies() && (
-                  <span className="badge badge-warn">Has Anomalies</span>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
+      <div style={{
+        minHeight: '100vh',
+        background: '#f5f0eb',
+        position: 'relative',
+        overflowX: 'hidden',
+        padding: '36px 24px 60px',
+        fontFamily: "'Inter', sans-serif",
+      }}>
+        {/* Blobs (same as Home) */}
+        <div style={{ position: 'absolute', width: '560px', height: '360px', background: 'radial-gradient(ellipse, rgba(248,135,90,.45) 0%, rgba(248,180,130,.25) 50%, transparent 80%)', borderRadius: '50%', filter: 'blur(90px)', pointerEvents: 'none', zIndex: 0, top: '-80px', left: '-100px' }} />
+        <div style={{ position: 'absolute', width: '420px', height: '270px', background: 'radial-gradient(ellipse, rgba(230,100,100,.28) 0%, rgba(240,140,120,.15) 50%, transparent 80%)', borderRadius: '50%', filter: 'blur(90px)', pointerEvents: 'none', zIndex: 0, top: '-50px', left: '180px' }} />
+        <div style={{ position: 'absolute', width: '500px', height: '320px', background: 'radial-gradient(ellipse, rgba(115,150,223,.38) 0%, rgba(160,190,240,.2) 50%, transparent 80%)', borderRadius: '50%', filter: 'blur(90px)', pointerEvents: 'none', zIndex: 0, top: '-90px', right: '-80px' }} />
+        <div style={{ position: 'absolute', width: '380px', height: '320px', background: 'radial-gradient(ellipse, rgba(248,135,90,.32) 0%, rgba(248,180,130,.15) 55%, transparent 80%)', borderRadius: '50%', filter: 'blur(90px)', pointerEvents: 'none', zIndex: 0, bottom: '-100px', left: '-50px' }} />
+        <div style={{ position: 'absolute', width: '340px', height: '260px', background: 'radial-gradient(ellipse, rgba(115,150,223,.28) 0%, rgba(160,190,240,.15) 55%, transparent 80%)', borderRadius: '50%', filter: 'blur(90px)', pointerEvents: 'none', zIndex: 0, bottom: '-60px', right: '-40px' }} />
 
-        {/* Action Buttons */}
-        <div className="flex items-center gap-2">
-          {invoice?.status === 'extraction_failed' && (user?.role === 'accountant' || user?.role === 'admin') && (
-            <button
-              onClick={async () => {
-                setActionLoading('retry')
-                setError(null)
-                try {
-                  const retried = await api.retryExtraction(invoice._id)
-                  setInvoice(retried)
-                } catch (err) {
-                  setError(err.message || 'Retry extraction failed')
-                } finally {
-                  setActionLoading(null)
-                }
-              }}
-              disabled={actionLoading}
-              className="btn btn-primary"
-            >
-              {actionLoading === 'retry' ? (
-                <ArrowPathIcon className="h-4 w-4 mr-2 animate-spin" />
-              ) : (
-                <ArrowPathIcon className="h-4 w-4 mr-2" />
-              )}
-              Retry Extraction
-            </button>
-          )}
-
-          {canEdit() && !editing && (
-            <button
-              onClick={() => setEditing(true)}
-              className="btn btn-secondary"
-            >
-              <PencilIcon className="h-4 w-4 mr-2" />
-              Edit
-            </button>
-          )}
-          
-          {canApprove() && (
-            <>
+        <div style={{ position: 'relative', zIndex: 1, maxWidth: 1080, margin: '0 auto' }}>
+          {/* Header */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 26, flexWrap: 'wrap', gap: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <button
-                onClick={() => setShowRejectModal(true)}
-                disabled={actionLoading}
-                className="btn btn-danger"
+                onClick={() => navigate('/')}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#6b7280', padding: 4, borderRadius: 8 }}
+                onMouseEnter={e => e.currentTarget.style.color = '#374151'}
+                onMouseLeave={e => e.currentTarget.style.color = '#6b7280'}
               >
-                <XMarkIcon className="h-4 w-4 mr-2" />
-                Reject
+                <ArrowLeftIcon style={{ width: 20, height: 20 }} />
               </button>
-              <button
-                onClick={() => handleAction('approve')}
-                disabled={actionLoading || hasUnacknowledgedAnomalies()}
-                className="btn btn-success"
-                title={hasUnacknowledgedAnomalies() ? 'Acknowledge all anomalies first' : ''}
-              >
-                {actionLoading === 'approve' ? (
-                  <ArrowPathIcon className="h-4 w-4 mr-2 animate-spin" />
-                ) : (
-                  <CheckIcon className="h-4 w-4 mr-2" />
-                )}
-                Approve
-              </button>
-            </>
-          )}
-
-          {canPost() && (
-            <button
-              onClick={() => handleAction('post')}
-              disabled={actionLoading}
-              className="btn btn-primary"
-            >
-              {actionLoading === 'post' ? (
-                <ArrowPathIcon className="h-4 w-4 mr-2 animate-spin" />
-              ) : (
-                <CheckCircleIcon className="h-4 w-4 mr-2" />
-              )}
-              Post
-            </button>
-          )}
-
-          {canLock() && (
-            <button
-              onClick={() => handleAction('lock')}
-              disabled={actionLoading}
-              className="btn btn-secondary"
-            >
-              {actionLoading === 'lock' ? (
-                <ArrowPathIcon className="h-4 w-4 mr-2 animate-spin" />
-              ) : (
-                <LockClosedIcon className="h-4 w-4 mr-2" />
-              )}
-              Lock
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Error Message */}
-      {error && (
-        <div className="mb-6 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-red-700 dark:text-red-400">
-          {error}
-          <button
-            onClick={() => setError(null)}
-            className="ml-2 text-red-500 hover:text-red-700"
-          >
-            ×
-          </button>
-        </div>
-      )}
-
-      {/* Extraction Failed Banner */}
-      {invoice?.status === 'extraction_failed' && (
-        <div className="mb-6 p-4 bg-orange-50 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-800 rounded-lg">
-          <div className="flex items-center gap-2 text-orange-700 dark:text-orange-400">
-            <ExclamationTriangleIcon className="h-5 w-5 flex-shrink-0" />
-            <div>
-              <p className="font-medium">Extraction Failed</p>
-              <p className="text-sm mt-1">{invoice.extractionError || 'Could not extract data from this invoice. You can retry extraction or edit the fields manually.'}</p>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Main Content */}
-        <div className="lg:col-span-2 space-y-6">
-          {/* Invoice Details */}
-          <div className="card">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-medium text-gray-900 dark:text-white">
-                Invoice Details
-              </h2>
-              {invoice?.extraction?.confidence != null && (
-                <span className="text-sm text-gray-500 dark:text-gray-400">
-                  Confidence: {Math.round(invoice.extraction.confidence * 100)}%
-                </span>
-              )}
-            </div>
-
-            {editing ? (
-              <div className="space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
-                    <label className="label">Invoice Number</label>
-                    <input
-                      type="text"
-                      name="invoiceNumber"
-                      value={editForm.invoiceNumber}
-                      onChange={handleEditChange}
-                      className="input"
-                    />
-                  </div>
-                  <div>
-                    <label className="label">Supplier Name</label>
-                    <input
-                      type="text"
-                      name="supplierName"
-                      value={editForm.supplierName}
-                      onChange={handleEditChange}
-                      className="input"
-                    />
-                  </div>
-                  <div>
-                    <label className="label">Invoice Date</label>
-                    <input
-                      type="date"
-                      name="invoiceDate"
-                      value={editForm.invoiceDate}
-                      onChange={handleEditChange}
-                      className="input"
-                    />
-                  </div>
-                  <div>
-                    <label className="label">Due Date</label>
-                    <input
-                      type="date"
-                      name="dueDate"
-                      value={editForm.dueDate}
-                      onChange={handleEditChange}
-                      className="input"
-                    />
-                  </div>
-                  <div>
-                    <label className="label">Total Amount</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      name="totalAmount"
-                      value={editForm.totalAmount}
-                      onChange={handleEditChange}
-                      className="input"
-                    />
-                  </div>
-                  <div>
-                    <label className="label">Currency</label>
-                    <select
-                      name="currency"
-                      value={editForm.currency}
-                      onChange={handleEditChange}
-                      className="input"
-                    >
-                      <option value="USD">USD</option>
-                      <option value="EUR">EUR</option>
-                      <option value="GBP">GBP</option>
-                      <option value="MAD">MAD</option>
-                    </select>
-                  </div>
-                </div>
-                <div className="flex justify-end gap-2">
-                  <button
-                    onClick={() => setEditing(false)}
-                    className="btn btn-secondary"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={handleSave}
-                    disabled={saving}
-                    className="btn btn-primary"
-                  >
-                    {saving ? (
-                      <ArrowPathIcon className="h-4 w-4 mr-2 animate-spin" />
-                    ) : (
-                      <CheckIcon className="h-4 w-4 mr-2" />
-                    )}
-                    Save Changes
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <dl className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <dt className="text-sm text-gray-500 dark:text-gray-400">
-                    Invoice Number
-                  </dt>
-                  <dd className="text-sm font-medium text-gray-900 dark:text-white">
-                    {invoice?.invoiceNumber || invoice?.extraction?.data?.invoiceNumber || '—'}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-sm text-gray-500 dark:text-gray-400">
-                    Supplier
-                  </dt>
-                  <dd className="text-sm font-medium text-gray-900 dark:text-white">
-                    {invoice?.supplierName || invoice?.extraction?.data?.supplierName || '—'}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-sm text-gray-500 dark:text-gray-400">
-                    Invoice Date
-                  </dt>
-                  <dd className="text-sm font-medium text-gray-900 dark:text-white">
-                    {formatDate(invoice?.dateIssued || invoice?.extraction?.data?.dateIssued)}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-sm text-gray-500 dark:text-gray-400">
-                    Due Date
-                  </dt>
-                  <dd className="text-sm font-medium text-gray-900 dark:text-white">
-                    {formatDate(invoice?.dueDate || invoice?.extraction?.data?.dueDate)}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-sm text-gray-500 dark:text-gray-400">
-                    Total Amount
-                  </dt>
-                  <dd className="text-lg font-semibold text-gray-900 dark:text-white">
-                    {formatCurrency(invoice?.amountTotal ?? invoice?.extraction?.data?.amountTotal)}
-                  </dd>
-                  {invoice?.amountTotalUSD != null && (invoice?.currency || 'USD') !== 'USD' && (
-                    <dd className="text-sm text-gray-400 dark:text-gray-500 mt-0.5">
-                      ≈ {new Intl.NumberFormat('en-US', {
-                        style: 'currency',
-                        currency: 'USD',
-                      }).format(invoice.amountTotalUSD)}
-                      {invoice.exchangeRateSource && (
-                        <span className="ml-1 text-xs text-gray-400">
-                          ({invoice.exchangeRateSource === 'live' ? 'live rate' : 'approx.'})
-                        </span>
-                      )}
-                    </dd>
+              <div>
+                <h1 style={{ margin: 0, fontFamily: "'Barlow', sans-serif", fontWeight: 800, fontSize: 28, letterSpacing: '-0.01em', color: '#1a1f36' }}>
+                  Invoice #{invoice?.invoiceNumber || invoice?.extraction?.data?.invoiceNumber || 'N/A'}
+                </h1>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 6 }}>
+                  <StatusBadge status={invoice?.status} />
+                  {hasUnacknowledgedAnomalies() && (
+                    <span style={{ fontSize: 11, fontWeight: 600, color: '#ea580c', background: 'rgba(234,88,12,.1)', padding: '3px 8px', borderRadius: 20 }}>
+                      Has Anomalies
+                    </span>
                   )}
                 </div>
-                <div>
-                  <dt className="text-sm text-gray-500 dark:text-gray-400">
-                    Currency
-                  </dt>
-                  <dd className="text-sm font-medium text-gray-900 dark:text-white">
-                    {invoice?.currency || invoice?.extraction?.data?.currency || 'USD'}
-                  </dd>
-                </div>
-              </dl>
-            )}
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              {invoice?.status === 'extraction_failed' && (user?.role === 'accountant' || user?.role === 'admin') && (
+                <button onClick={handleRetryExtraction} disabled={actionLoading === 'retry'} className="btn-primary">
+                  {actionLoading === 'retry' ? <ArrowPathIcon className="spin" style={{ width: 14, height: 14 }} /> : <ArrowPathIcon style={{ width: 14, height: 14 }} />}
+                  Retry Extraction
+                </button>
+              )}
+              {canEdit() && !editing && (
+                <button onClick={() => setEditing(true)} className="btn-secondary">
+                  <PencilIcon style={{ width: 14, height: 14 }} />
+                  Edit
+                </button>
+              )}
+              {canApprove() && (
+                <>
+                  <button onClick={() => setShowRejectModal(true)} disabled={actionLoading === 'reject'} className="btn-danger">
+                    <XMarkIcon style={{ width: 14, height: 14 }} />
+                    Reject
+                  </button>
+                  <button
+                    onClick={() => handleAction('approve')}
+                    disabled={actionLoading === 'approve' || hasUnacknowledgedAnomalies()}
+                    className="btn-success"
+                    title={hasUnacknowledgedAnomalies() ? 'Acknowledge all anomalies first' : ''}
+                  >
+                    {actionLoading === 'approve' ? <ArrowPathIcon className="spin" style={{ width: 14, height: 14 }} /> : <CheckIcon style={{ width: 14, height: 14 }} />}
+                    Approve
+                  </button>
+                </>
+              )}
+              {canPost() && (
+                <button onClick={() => handleAction('post')} disabled={actionLoading === 'post'} className="btn-primary">
+                  {actionLoading === 'post' ? <ArrowPathIcon className="spin" style={{ width: 14, height: 14 }} /> : <CheckCircleIcon style={{ width: 14, height: 14 }} />}
+                  Post
+                </button>
+              )}
+              {canLock() && (
+                <button onClick={() => handleAction('lock')} disabled={actionLoading === 'lock'} className="btn-secondary">
+                  {actionLoading === 'lock' ? <ArrowPathIcon className="spin" style={{ width: 14, height: 14 }} /> : <LockClosedIcon style={{ width: 14, height: 14 }} />}
+                  Lock
+                </button>
+              )}
+            </div>
           </div>
 
-          {/* Line Items */}
-          {invoice?.extraction?.lineItems?.length > 0 && (
-            <div className="card">
-              <h2 className="text-lg font-medium text-gray-900 dark:text-white mb-4">
-                Line Items
-              </h2>
-              <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-                  <thead>
-                    <tr>
-                      <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">
-                        Description
-                      </th>
-                      <th className="px-3 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">
-                        Qty
-                      </th>
-                      <th className="px-3 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">
-                        Unit Price
-                      </th>
-                      <th className="px-3 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">
-                        Amount
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-                    {invoice.extraction.lineItems.map((item, idx) => (
-                      <tr key={idx}>
-                        <td className="px-3 py-2 text-sm text-gray-900 dark:text-white">
-                          {item.description || '—'}
-                        </td>
-                        <td className="px-3 py-2 text-sm text-gray-900 dark:text-white text-right">
-                          {item.quantity || '—'}
-                        </td>
-                        <td className="px-3 py-2 text-sm text-gray-900 dark:text-white text-right">
-                          {formatCurrency(item.unitPrice)}
-                        </td>
-                        <td className="px-3 py-2 text-sm text-gray-900 dark:text-white text-right">
-                          {formatCurrency(item.amount)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+          {/* Error message */}
+          {error && (
+            <div style={{ marginBottom: 16, padding: '12px 16px', borderRadius: 10, background: 'rgba(220,38,38,.08)', border: '1px solid rgba(220,38,38,.2)', color: '#dc2626', fontSize: 13 }}>
+              {error}
+              <button onClick={() => setError(null)} style={{ float: 'right', background: 'none', border: 'none', cursor: 'pointer', color: '#dc2626' }}>×</button>
+            </div>
+          )}
+
+          {/* Extraction failed banner */}
+          {invoice?.status === 'extraction_failed' && (
+            <div style={{ marginBottom: 16, padding: '14px 18px', borderRadius: 16, background: 'rgba(234,88,12,.08)', border: '1px solid rgba(234,88,12,.2)', display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+              <ExclamationTriangleIcon style={{ width: 20, height: 20, color: '#ea580c', flexShrink: 0 }} />
+              <div>
+                <p style={{ fontWeight: 600, color: '#ea580c', marginBottom: 4 }}>Extraction Failed</p>
+                <p style={{ fontSize: 13, color: '#6b7280' }}>{invoice.extractionError || 'Could not extract data from this invoice. You can retry extraction or edit the fields manually.'}</p>
               </div>
             </div>
           )}
 
-          {/* Anomalies */}
-          {invoice?.anomalies?.length > 0 && (
-            <div className="card">
-              <h2 className="text-lg font-medium text-gray-900 dark:text-white mb-4 flex items-center gap-2">
-                <ExclamationTriangleIcon className="h-5 w-5 text-yellow-500" />
-                Anomalies ({invoice.anomalies.filter((a) => !a.acknowledgedBy).length} unacknowledged)
-              </h2>
-              <div className="space-y-3">
-                {invoice.anomalies.map((anomaly) => (
-                  <div
-                    key={anomaly._id}
-                    className={`flex items-start justify-between p-3 rounded-lg ${
-                      anomaly.acknowledgedBy
-                        ? 'bg-gray-50 dark:bg-gray-700/50'
-                        : 'bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800'
-                    }`}
-                  >
-                    <div className="flex items-start gap-3">
-                      <AnomalyBadge anomaly={anomaly} />
-                      <div>
-                        <p className="text-sm font-medium text-gray-900 dark:text-white">
-                          {anomaly.type}
-                        </p>
-                        <p className="text-sm text-gray-500 dark:text-gray-400">
-                          {anomaly.message}
-                        </p>
-                        {anomaly.acknowledgedBy && (
-                          <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">
-                            Acknowledged by {anomaly.acknowledgedBy.name || anomaly.acknowledgedBy.email} on{' '}
-                            {formatDateTime(anomaly.acknowledgedAt)}
-                          </p>
-                        )}
-                      </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 24 }}>
+            {/* Main Content */}
+            <div style={{ gridColumn: 'span 2' }}>
+              <div style={{ ...cardStyle, padding: '24px', marginBottom: 24 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+                  <h2 style={{ margin: 0, fontFamily: "'Barlow', sans-serif", fontWeight: 700, fontSize: 18, color: '#1a1f36' }}>Invoice Details</h2>
+                  {invoice?.extraction?.confidence != null && (
+                    <span style={{ fontSize: 12, color: '#6b7280' }}>Confidence: {Math.round(invoice.extraction.confidence * 100)}%</span>
+                  )}
+                </div>
+
+                {editing ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16 }}>
+                      <div><label style={labelStyle}>Invoice Number</label><input type="text" name="invoiceNumber" value={editForm.invoiceNumber} onChange={handleEditChange} style={inputStyle} /></div>
+                      <div><label style={labelStyle}>Supplier Name</label><input type="text" name="supplierName" value={editForm.supplierName} onChange={handleEditChange} style={inputStyle} /></div>
+                      <div><label style={labelStyle}>Invoice Date</label><input type="date" name="invoiceDate" value={editForm.invoiceDate} onChange={handleEditChange} style={inputStyle} /></div>
+                      <div><label style={labelStyle}>Due Date</label><input type="date" name="dueDate" value={editForm.dueDate} onChange={handleEditChange} style={inputStyle} /></div>
+                      <div><label style={labelStyle}>Total Amount</label><input type="number" step="0.01" name="totalAmount" value={editForm.totalAmount} onChange={handleEditChange} style={inputStyle} /></div>
+                      <div><label style={labelStyle}>Currency</label><select name="currency" value={editForm.currency} onChange={handleEditChange} style={inputStyle}><option value="USD">USD</option><option value="EUR">EUR</option><option value="GBP">GBP</option><option value="MAD">MAD</option></select></div>
                     </div>
-                    {!anomaly.acknowledgedBy && (
-                      <RoleGuard allowedRoles={['admin', 'accountant']}>
-                        <button
-                          onClick={() => handleAcknowledgeAnomaly(anomaly._id)}
-                          className="btn btn-secondary text-xs px-2 py-1"
-                        >
-                          Acknowledge
-                        </button>
-                      </RoleGuard>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+                      <button onClick={() => setEditing(false)} className="btn-secondary">Cancel</button>
+                      <button onClick={handleSave} disabled={saving} className="btn-primary">{saving ? <ArrowPathIcon className="spin" style={{ width: 14, height: 14 }} /> : <CheckIcon style={{ width: 14, height: 14 }} />}Save Changes</button>
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px 24px' }}>
+                    <div><dt style={labelStyle}>Invoice Number</dt><dd style={{ fontSize: 14, color: '#1a1f36' }}>{invoice?.invoiceNumber || invoice?.extraction?.data?.invoiceNumber || '—'}</dd></div>
+                    <div><dt style={labelStyle}>Supplier</dt><dd style={{ fontSize: 14, color: '#1a1f36' }}>{invoice?.supplierName || invoice?.extraction?.data?.supplierName || '—'}</dd></div>
+                    <div><dt style={labelStyle}>Invoice Date</dt><dd style={{ fontSize: 14, color: '#1a1f36' }}>{formatDate(invoice?.dateIssued || invoice?.extraction?.data?.dateIssued)}</dd></div>
+                    <div><dt style={labelStyle}>Due Date</dt><dd style={{ fontSize: 14, color: '#1a1f36' }}>{formatDate(invoice?.dueDate || invoice?.extraction?.data?.dueDate)}</dd></div>
+                    <div><dt style={labelStyle}>Total Amount</dt><dd style={{ fontSize: 18, fontWeight: 700, color: '#1a1f36' }}>{formatCurrency(invoice?.amountTotal ?? invoice?.extraction?.data?.amountTotal)}</dd></div>
+                    <div><dt style={labelStyle}>Currency</dt><dd style={{ fontSize: 14, color: '#1a1f36' }}>{invoice?.currency || invoice?.extraction?.data?.currency || 'USD'}</dd></div>
+                  </div>
+                )}
+              </div>
+
+              {/* Line Items */}
+              {invoice?.extraction?.lineItems?.length > 0 && (
+                <div style={{ ...cardStyle, padding: '24px', marginBottom: 24 }}>
+                  <h2 style={{ margin: '0 0 20px', fontFamily: "'Barlow', sans-serif", fontWeight: 700, fontSize: 18, color: '#1a1f36' }}>Line Items</h2>
+                  <div style={{ overflowX: 'auto' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                      <thead>
+                        <tr>
+                          <th style={{ textAlign: 'left', padding: '8px 8px 12px 0', fontSize: 11, fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.07em' }}>Description</th>
+                          <th style={{ textAlign: 'right', padding: '8px 0 12px', fontSize: 11, fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.07em' }}>Qty</th>
+                          <th style={{ textAlign: 'right', padding: '8px 0 12px', fontSize: 11, fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.07em' }}>Unit Price</th>
+                          <th style={{ textAlign: 'right', padding: '8px 0 12px', fontSize: 11, fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.07em' }}>Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {invoice.extraction.lineItems.map((item, idx) => (
+                          <tr key={idx} style={{ borderTop: '1px solid rgba(0,0,0,.05)' }}>
+                            <td style={{ padding: '10px 8px 10px 0', fontSize: 13, color: '#1a1f36' }}>{item.description || '—'}</td>
+                            <td style={{ padding: '10px 0', fontSize: 13, color: '#1a1f36', textAlign: 'right' }}>{item.quantity || '—'}</td>
+                            <td style={{ padding: '10px 0', fontSize: 13, color: '#1a1f36', textAlign: 'right' }}>{formatCurrency(item.unitPrice)}</td>
+                            <td style={{ padding: '10px 0', fontSize: 13, color: '#1a1f36', textAlign: 'right' }}>{formatCurrency(item.amount)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* Anomalies */}
+              {invoice?.anomalies?.length > 0 && (
+                <div style={{ ...cardStyle, padding: '24px', marginBottom: 24 }}>
+                  <h2 style={{ margin: '0 0 16px', fontFamily: "'Barlow', sans-serif", fontWeight: 700, fontSize: 18, color: '#1a1f36', display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <ExclamationTriangleIcon style={{ width: 18, height: 18, color: '#ea580c' }} />
+                    Anomalies ({invoice.anomalies.filter(a => !a.acknowledgedBy).length} unacknowledged)
+                  </h2>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    {invoice.anomalies.map((anomaly) => (
+                      <div key={anomaly._id} style={{ padding: '12px 14px', borderRadius: 12, background: anomaly.acknowledgedBy ? 'rgba(0,0,0,.02)' : 'rgba(234,88,12,.05)', border: `1px solid ${anomaly.acknowledgedBy ? 'rgba(0,0,0,.05)' : 'rgba(234,88,12,.2)'}` }}>
+                        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                          <div>
+                            <AnomalyBadge anomaly={anomaly} />
+                            <p style={{ margin: '6px 0 0', fontSize: 13, color: '#6b7280' }}>{anomaly.message}</p>
+                            {anomaly.acknowledgedBy && (
+                              <p style={{ fontSize: 11, color: '#9ca3af', marginTop: 6 }}>Acknowledged by {anomaly.acknowledgedBy.name || anomaly.acknowledgedBy.email} on {formatDateTime(anomaly.acknowledgedAt)}</p>
+                            )}
+                          </div>
+                          {!anomaly.acknowledgedBy && (
+                            <RoleGuard allowedRoles={['admin', 'accountant']}>
+                              <button onClick={() => handleAcknowledgeAnomaly(anomaly._id)} className="btn-secondary" style={{ fontSize: 12, padding: '4px 12px' }}>Acknowledge</button>
+                            </RoleGuard>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Original File */}
+              {invoice?.filePath && (
+                <div style={{ ...cardStyle, padding: '24px' }}>
+                  <h2 style={{ margin: '0 0 12px', fontFamily: "'Barlow', sans-serif", fontWeight: 700, fontSize: 18, color: '#1a1f36' }}>Original Document</h2>
+                  <a href={`${import.meta.env.VITE_API_URL || 'http://localhost:4000'}/${invoice.filePath}`} target="_blank" rel="noopener noreferrer" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: '#7396DF', textDecoration: 'none', fontWeight: 500 }}>
+                    <DocumentTextIcon style={{ width: 18, height: 18 }} />
+                    View Original File
+                  </a>
+                </div>
+              )}
+            </div>
+
+            {/* Sidebar */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+              <div style={cardStyle}>
+                <div style={{ padding: '24px' }}>
+                  <h3 style={{ margin: '0 0 16px', fontFamily: "'Barlow', sans-serif", fontWeight: 700, fontSize: 16, color: '#1a1f36' }}>Status Information</h3>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13 }}>
+                    <div><span style={{ color: '#6b7280' }}>Created:</span> <span style={{ color: '#1a1f36' }}>{formatDateTime(invoice?.createdAt)}</span></div>
+                    <div><span style={{ color: '#6b7280' }}>Last Updated:</span> <span style={{ color: '#1a1f36' }}>{formatDateTime(invoice?.updatedAt)}</span></div>
+                    <div><span style={{ color: '#6b7280' }}>Uploaded By:</span> <span style={{ color: '#1a1f36' }}>{invoice?.createdBy?.name || invoice?.createdBy?.email || '—'}</span></div>
+                    {invoice?.approvals?.approvedBy && (
+                      <div><span style={{ color: '#6b7280' }}>Approved:</span> <span style={{ color: '#1a1f36' }}>{invoice.approvals.approvedBy?.name || invoice.approvals.approvedBy?.email}{invoice.approvals.approvedAt ? ` on ${formatDateTime(invoice.approvals.approvedAt)}` : ''}</span></div>
+                    )}
+                    {invoice?.rejectionNote && (
+                      <div><span style={{ color: '#dc2626' }}>Rejection Reason:</span> <span style={{ color: '#dc2626' }}>{invoice.rejectionNote}</span></div>
                     )}
                   </div>
-                ))}
+                </div>
+              </div>
+
+              {/* Audit Trail */}
+              <div style={cardStyle}>
+                <div style={{ padding: '24px' }}>
+                  <h3 style={{ margin: '0 0 16px', fontFamily: "'Barlow', sans-serif", fontWeight: 700, fontSize: 16, color: '#1a1f36' }}>Audit Trail</h3>
+                  {auditTrail.length > 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                      {auditTrail.slice(0, 10).map((entry) => (
+                        <div key={entry._id} style={{ display: 'flex', gap: 10, fontSize: 12 }}>
+                          <div style={{ flexShrink: 0, marginTop: 2 }}>
+                            {entry.action === 'create' && <DocumentTextIcon style={{ width: 14, height: 14, color: '#16a34a' }} />}
+                            {entry.action === 'update' && <PencilIcon style={{ width: 14, height: 14, color: '#7396DF' }} />}
+                            {entry.action === 'approve' && <CheckCircleIcon style={{ width: 14, height: 14, color: '#16a34a' }} />}
+                            {entry.action === 'reject' && <XCircleIcon style={{ width: 14, height: 14, color: '#dc2626' }} />}
+                            {entry.action === 'post' && <CheckIcon style={{ width: 14, height: 14, color: '#7c3aed' }} />}
+                            {entry.action === 'lock' && <LockClosedIcon style={{ width: 14, height: 14, color: '#6b7280' }} />}
+                            {entry.action === 'ack-anomaly' && <ExclamationTriangleIcon style={{ width: 14, height: 14, color: '#ea580c' }} />}
+                            {entry.action === 'status-change' && <ArrowPathIcon style={{ width: 14, height: 14, color: '#7396DF' }} />}
+                            {!['create','update','approve','reject','post','lock','ack-anomaly','status-change'].includes(entry.action) && <ClockIcon style={{ width: 14, height: 14, color: '#9ca3af' }} />}
+                          </div>
+                          <div>
+                            <p style={{ margin: 0, color: '#1a1f36' }}><span style={{ fontWeight: 600, textTransform: 'capitalize' }}>{entry.action.replace('_', ' ')}</span>{entry.actor && <span style={{ color: '#6b7280' }}> by {entry.actor.name || entry.actor.email}</span>}</p>
+                            <p style={{ margin: '4px 0 0', fontSize: 11, color: '#9ca3af' }}>{formatDateTime(entry.timestamp)}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p style={{ fontSize: 13, color: '#6b7280' }}>No audit entries yet</p>
+                  )}
+                </div>
               </div>
             </div>
-          )}
-
-          {/* Original File */}
-          {invoice?.filePath && (
-            <div className="card">
-              <h2 className="text-lg font-medium text-gray-900 dark:text-white mb-4">
-                Original Document
-              </h2>
-              <a
-                href={`${import.meta.env.VITE_API_URL || 'http://localhost:4000'}/${invoice.filePath}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-2 text-primary-600 hover:text-primary-500"
-              >
-                <DocumentTextIcon className="h-5 w-5" />
-                View Original File
-              </a>
-            </div>
-          )}
-        </div>
-
-        {/* Sidebar */}
-        <div className="space-y-6">
-          {/* Status Info */}
-          <div className="card">
-            <h3 className="text-sm font-medium text-gray-900 dark:text-white mb-4">
-              Status Information
-            </h3>
-            <dl className="space-y-3 text-sm">
-              <div>
-                <dt className="text-gray-500 dark:text-gray-400">Created</dt>
-                <dd className="text-gray-900 dark:text-white">
-                  {formatDateTime(invoice?.createdAt)}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-gray-500 dark:text-gray-400">Last Updated</dt>
-                <dd className="text-gray-900 dark:text-white">
-                  {formatDateTime(invoice?.updatedAt)}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-gray-500 dark:text-gray-400">Uploaded By</dt>
-                <dd className="text-gray-900 dark:text-white">
-                  {invoice?.createdBy?.name || invoice?.createdBy?.email || '—'}
-                </dd>
-              </div>
-              {invoice?.approvals?.approvedBy && (
-                <div>
-                  <dt className="text-gray-500 dark:text-gray-400">Approved</dt>
-                  <dd className="text-gray-900 dark:text-white">
-                    {invoice.approvals.approvedBy?.name || invoice.approvals.approvedBy?.email || '—'}
-                    {invoice.approvals.approvedAt ? ` on ${formatDateTime(invoice.approvals.approvedAt)}` : ''}
-                  </dd>
-                </div>
-              )}
-              {invoice?.rejectionNote && (
-                <div>
-                  <dt className="text-gray-500 dark:text-gray-400">
-                    Rejection Reason
-                  </dt>
-                  <dd className="text-red-600 dark:text-red-400">
-                    {invoice.rejectionNote}
-                  </dd>
-                </div>
-              )}
-            </dl>
-          </div>
-
-          {/* Audit Trail */}
-          <div className="card">
-            <h3 className="text-sm font-medium text-gray-900 dark:text-white mb-4">
-              Audit Trail
-            </h3>
-            {auditTrail.length > 0 ? (
-              <div className="space-y-3">
-                {auditTrail.slice(0, 10).map((entry) => (
-                  <div
-                    key={entry._id}
-                    className="flex items-start gap-2 text-sm"
-                  >
-                    <div className="flex-shrink-0 mt-0.5">
-                      {entry.action === 'create' && (
-                        <DocumentTextIcon className="h-4 w-4 text-green-500" />
-                      )}
-                      {entry.action === 'update' && (
-                        <PencilIcon className="h-4 w-4 text-blue-500" />
-                      )}
-                      {entry.action === 'approve' && (
-                        <CheckCircleIcon className="h-4 w-4 text-green-500" />
-                      )}
-                      {entry.action === 'reject' && (
-                        <XCircleIcon className="h-4 w-4 text-red-500" />
-                      )}
-                      {entry.action === 'post' && (
-                        <CheckIcon className="h-4 w-4 text-purple-500" />
-                      )}
-                      {entry.action === 'lock' && (
-                        <LockClosedIcon className="h-4 w-4 text-gray-500" />
-                      )}
-                      {entry.action === 'ack-anomaly' && (
-                        <ExclamationTriangleIcon className="h-4 w-4 text-yellow-500" />
-                      )}
-                      {entry.action === 'status-change' && (
-                        <ArrowPathIcon className="h-4 w-4 text-blue-500" />
-                      )}
-                      {!['create', 'update', 'approve', 'reject', 'post', 'lock', 'ack-anomaly', 'status-change'].includes(entry.action) && (
-                        <ClockIcon className="h-4 w-4 text-gray-400" />
-                      )}
-                    </div>
-                    <div>
-                      <p className="text-gray-900 dark:text-white">
-                        <span className="font-medium capitalize">
-                          {entry.action.replace('_', ' ')}
-                        </span>
-                        {entry.actor && (
-                          <span className="text-gray-500 dark:text-gray-400">
-                            {' '}by{' '}
-                            {(user?.role === 'admin' || user?.role === 'superadmin') ? (
-                              <Link
-                                to={`/users/${entry.actor._id}/activity`}
-                                className="text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:underline"
-                              >
-                                {entry.actor.name || entry.actor.email}
-                              </Link>
-                            ) : (
-                              <span>{entry.actor.name || entry.actor.email}</span>
-                            )}
-                          </span>
-                        )}
-                      </p>
-                      <p className="text-xs text-gray-500 dark:text-gray-400">
-                        {formatDateTime(entry.timestamp)}
-                      </p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-sm text-gray-500 dark:text-gray-400">
-                No audit entries yet
-              </p>
-            )}
           </div>
         </div>
       </div>
 
       {/* Reject Modal */}
       {showRejectModal && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white dark:bg-gray-800 rounded-lg p-6 w-full max-w-md mx-4">
-            <h3 className="text-lg font-medium text-gray-900 dark:text-white mb-4">
-              Reject Invoice
-            </h3>
-            <div className="mb-4">
-              <label className="label">Reason for rejection</label>
-              <textarea
-                value={rejectReason}
-                onChange={(e) => setRejectReason(e.target.value)}
-                className="input"
-                rows={3}
-                placeholder="Enter reason..."
-              />
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50, padding: 24 }}>
+          <div style={{ background: 'rgba(252,249,245,0.98)', backdropFilter: 'blur(24px)', border: '1px solid rgba(255,255,255,0.8)', borderRadius: 20, padding: 28, width: '100%', maxWidth: 440 }}>
+            <h3 style={{ margin: '0 0 16px', fontFamily: "'Barlow', sans-serif", fontWeight: 700, fontSize: 18, color: '#1a1f36' }}>Reject Invoice</h3>
+            <div style={{ marginBottom: 20 }}>
+              <label style={labelStyle}>Reason for rejection</label>
+              <textarea value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} rows={3} style={inputStyle} placeholder="Enter reason..." />
             </div>
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => {
-                  setShowRejectModal(false)
-                  setRejectReason('')
-                }}
-                className="btn btn-secondary"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={() => handleAction('reject', { reason: rejectReason })}
-                disabled={!rejectReason.trim() || actionLoading}
-                className="btn btn-danger"
-              >
-                {actionLoading === 'reject' ? (
-                  <ArrowPathIcon className="h-4 w-4 mr-2 animate-spin" />
-                ) : (
-                  <XMarkIcon className="h-4 w-4 mr-2" />
-                )}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <button onClick={() => { setShowRejectModal(false); setRejectReason('') }} className="btn-secondary">Cancel</button>
+              <button onClick={() => handleAction('reject', { reason: rejectReason })} disabled={!rejectReason.trim() || actionLoading === 'reject'} className="btn-danger">
+                {actionLoading === 'reject' ? <ArrowPathIcon className="spin" style={{ width: 14, height: 14 }} /> : <XMarkIcon style={{ width: 14, height: 14 }} />}
                 Reject
               </button>
             </div>
           </div>
         </div>
       )}
-    </div>
+    </>
   )
 }
 

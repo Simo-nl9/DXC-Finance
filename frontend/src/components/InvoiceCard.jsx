@@ -60,11 +60,8 @@ const StatusBadge = ({ status }) => {
   const Icon = config.icon
 
   return (
-    <span
-      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium ${config.bg} ${config.text}`}
-    >
-      <Icon className="h-3.5 w-3.5" />
-      {config.label}
+    <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium ${config.bg} ${config.text}`}>
+      <Icon className="h-3.5 w-3.5" />{config.label}
     </span>
   )
 }
@@ -88,10 +85,7 @@ const InvoiceCard = ({ invoice }) => {
   const hasBlockingAnomalies = unackedAnomalies.some(a => a.severity === 'block')
 
   return (
-    <Link
-      to={`/invoices/${invoice._id}`}
-      className="block card hover:shadow-lg transition-shadow"
-    >
+    <Link to={`/invoices/${invoice._id}`} className="block card hover:shadow-lg transition-shadow">
       <div className="flex items-start justify-between">
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 mb-2">
